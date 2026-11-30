@@ -1,9 +1,12 @@
 import json
+import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import measure
+import upstream
 
 
 def reply(status, detail=""):
@@ -38,6 +41,95 @@ class UpstreamTests(unittest.TestCase):
         outcomes = self.run_upstream({"cpython": reply("passed"), "pypy": reply("different", "x")}, executables)
         self.assertEqual(outcomes["pypy"]["status"], "different")
         self.assertNotIn("graalpy", outcomes)
+
+
+class HarnessGuardTests(unittest.TestCase):
+    JSON_SETUP = "cjson.JSONDecodeError = cjson.decoder.JSONDecodeError = json.JSONDecodeError\n"
+
+    def harness(self, directory, support, test_class=""):
+        tests = Path(directory)
+        (tests / "test_json").mkdir()
+        (tests / "support").mkdir()
+        (tests / "test_json" / "__init__.py").write_text(self.JSON_SETUP, encoding="utf-8")
+        (tests / "support" / "__init__.py").write_text(support, encoding="utf-8")
+        (tests / "test_class.py").write_text(test_class, encoding="utf-8")
+        measure.guard_harness(tests)
+        return tests
+
+    def load(self, path, modules):
+        namespace = {}
+        with mock.patch.dict("sys.modules", modules):
+            exec(path.read_text(encoding="utf-8"), namespace)
+        return namespace
+
+    def test_support_loads_without_opcode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tests = self.harness(directory, "import sys\nimport _opcode\nimport os\n")
+            namespace = self.load(tests / "support" / "__init__.py", {"_opcode": None})
+            self.assertFalse(namespace["_opcode"].ENABLE_SPECIALIZATION)
+            self.assertFalse(namespace["_opcode"].ENABLE_SPECIALIZATION_FT)
+
+    def test_support_keeps_the_real_opcode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tests = self.harness(directory, "import sys\nimport _opcode\nimport os\n")
+            real = types.SimpleNamespace(ENABLE_SPECIALIZATION=True)
+            namespace = self.load(tests / "support" / "__init__.py", {"_opcode": real})
+            self.assertIs(namespace["_opcode"], real)
+
+    def test_test_class_loads_without_testinternalcapi(self):
+        source = "import unittest\nfrom _testinternalcapi import has_inline_values\nX = 1\n"
+        with tempfile.TemporaryDirectory() as directory:
+            tests = self.harness(directory, "import sys\n", source)
+            namespace = self.load(tests / "test_class.py", {"_testinternalcapi": None})
+            self.assertIsNone(namespace["has_inline_values"])
+            self.assertEqual(namespace["X"], 1)
+
+    def test_versions_without_these_imports_are_left_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tests = self.harness(directory, "import sys\n")
+            self.assertEqual((tests / "support" / "__init__.py").read_text(encoding="utf-8"), "import sys\n")
+            self.assertIn("if cjson is not None:", (tests / "test_json" / "__init__.py").read_text(encoding="utf-8"))
+
+
+class ReferenceTestsTests(unittest.TestCase):
+    def test_the_test_package_comes_from_the_cpython_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory) / "test"
+            package.mkdir()
+            (package / "__init__.py").write_text("", encoding="utf-8")
+            (package / "test_json.py").write_text("", encoding="utf-8")
+            finder = upstream.ReferenceTests(directory)
+            self.assertEqual(Path(finder.find_spec("test").origin), package / "__init__.py")
+            self.assertEqual(Path(finder.find_spec("test.test_json", [str(package)]).origin), package / "test_json.py")
+            self.assertIsNone(finder.find_spec("json"))
+            self.assertIsNone(finder.find_spec("testing"))
+
+
+class FrozenStdlibTests(unittest.TestCase):
+    def override(self, stdlib_on_disk):
+        fake = types.SimpleNamespace(_override_frozen_modules_for_tests=lambda override: "original")
+        spec = object() if stdlib_on_disk else None
+        with mock.patch.object(upstream, "_imp", fake), \
+                mock.patch("importlib.machinery.PathFinder.find_spec", return_value=spec):
+            upstream.keep_frozen_stdlib()
+        return fake._override_frozen_modules_for_tests(-1)
+
+    def test_a_frozen_only_stdlib_stays_importable(self):
+        self.assertIsNone(self.override(stdlib_on_disk=False))
+
+    def test_a_stdlib_on_disk_is_left_alone(self):
+        self.assertEqual(self.override(stdlib_on_disk=True), "original")
+
+
+class LoadFailureTests(unittest.TestCase):
+    def test_a_module_the_interpreter_cannot_compile_is_an_error(self):
+        detail = ("Failed to import test module: test_configparser\nTraceback (most recent call last):\n"
+                  "SyntaxError: (unicode error) 'unicodeescape' codec can't decode bytes: unknown Unicode character name")
+        self.assertEqual(upstream.load_failure(detail), "error")
+
+    def test_a_missing_module_blocks_the_measurement(self):
+        detail = "Failed to import test module: test_json\nModuleNotFoundError: No module named '_opcode'\n"
+        self.assertEqual(upstream.load_failure(detail), "blocked")
 
 
 if __name__ == "__main__":
