@@ -723,22 +723,191 @@ UPSTREAM = {
         "test.test_textwrap.DedentTestCase.test_dedent_uneven",
         "test.test_textwrap.ShortenTestCase.test_simple",
     ),
+    "language": (
+        "test.test_grammar.TokenTests.test_underscore_literals",
+        "test.test_grammar.TokenTests.test_floats",
+        "test.test_grammar.GrammarTests.test_try_star",
+        "test.test_grammar.GrammarTests.test_matrix_mul",
+        "test.test_grammar.GrammarTests.test_comparison",
+        "test.test_grammar.GrammarTests.test_lambdef",
+        "test.test_grammar.GrammarTests.test_listcomps",
+        "test.test_patma.TestPatma.test_patma_009",
+        "test.test_patma.TestPatma.test_patma_029",
+        "test.test_patma.TestInheritance.test_multiple_inheritance_mapping",
+        "test.test_patma.TestTypeErrors.test_match_args_must_be_a_tuple_0",
+        "test.test_patma.TestValueErrors.test_mapping_pattern_checks_duplicate_key_1",
+        "test.test_except_star.TestExceptStarSplitSemantics.test_multiple_matches_named",
+        "test.test_except_star.TestExceptStarReraise.test_reraise_partial_handle_some_named",
+        "test.test_except_star.TestExceptStarRaiseFrom.test_raise_handle_all_raise_two_named",
+        "test.test_exception_group.ExceptionGroupSplitTests.test_basics_split_by_predicate__match",
+        "test.test_exception_group.NestedExceptionGroupSplitTest.test_split_by_type",
+        "test.test_exceptions.ExceptionTests.test_context_of_exception_in_try_and_finally",
+        "test.test_exceptions.ExceptionTests.testChainingAttrs",
+        "test.test_exceptions.AttributeErrorTests.test_getattr_has_name_and_obj",
+        "test.test_exceptions.ExceptionTests.test_exception_cleanup_names",
+        "test.test_with.ExceptionalTestCase.testMultipleResourcesInSingleStatement",
+        "test.test_with.ExitSwallowsExceptionTestCase.testExitTrueSwallowsException",
+        "test.test_with.NestedWith.testExceptionInExit",
+        "test.test_scope.ScopeTests.testNonLocalClass",
+        "test.test_scope.ScopeTests.testClassNamespaceOverridesClosure",
+        "test.test_scope.ScopeTests.testUnboundLocal_AfterDel",
+        "test.test_generators.ExceptionTest.test_except_throw_exception_context",
+        "test.test_generators.GeneratorThrowTest.test_exception_context_with_yield_from",
+        "test.test_coroutines.CoroutineTest.test_await_14",
+        "test.test_coroutines.CoroutineTest.test_comp_3",
+        "test.test_keywordonlyarg.KeywordOnlyArgTestCase.test_default_evaluation_order",
+        "test.test_super.TestSuper.test___class___mro",
+        "test.test_super.TestSuper.test___classcell___expected_behaviour",
+        "test.test_class.ClassTests.testBinaryOps",
+        "test.test_descr.ClassPropertiesAndMethods.test_altmro",
+        "test.test_descr.ClassPropertiesAndMethods.test_binary_operator_override",
+        "test.test_fstring.TestCase.test_format_specifier_expressions",
+        "test.test_fstring.TestCase.test_conversions",
+    ),
+    "builtins": (
+        "test.test_builtin.BuiltinTest.test_abs",
+        "test.test_builtin.BuiltinTest.test_chr",
+        "test.test_builtin.TestSorted.test_basic",
+        "test.test_builtin.TestType.test_new_type",
+        "test.test_float.HexFloatTestCase.test_from_hex",
+        "test.test_float.RoundTestCase.test_format_specials",
+        "test.test_float.InfNanTest.test_inf_from_str",
+        "test.test_float.GeneralFloatCases.test_floatasratio",
+        "test.test_strtod.StrtodTests.test_halfway_cases",
+        "test.test_strtod.StrtodTests.test_boundaries",
+        "test.test_long.LongTest.test_bit_count",
+        "test.test_long.LongTest.test_from_bytes",
+        "test.test_long.LongTest.test_division",
+        "test.test_long.LongTest.test__format__",
+        "test.test_complex.ComplexTest.test_pow",
+        "test.test_complex.ComplexTest.test_format",
+        "test.test_format.FormatTest.test_common_format",
+        "test.test_format.FormatTest.test_negative_zero",
+        "test.test_set.TestSet.test_rich_compare",
+        "test.test_set.TestFrozenSet.test_hash_effectiveness",
+        "test.test_set.TestIdentities.test_binopsVsSubsets",
+        "test.test_dict.DictTest.test_dictview_set_operations_on_items",
+        "test.test_sort.TestDecorateSortUndecorate.test_reverse_stability",
+        "test.test_sort.TestBase.testStressfully",
+    ),
+    "enum": (
+        "test.test_enum.TestSpecial.test_custom_strenum",
+        "test.test_enum.TestSpecial.test_comparisons",
+        "test.test_enum.OldTestFlag.test_boundary",
+        "test.test_enum.OldTestIntFlag.test_invert",
+        "test.test_enum.TestUnique.test_unique_dirty",
+    ),
+    "functools": (
+        "test.test_functools.TestPartialPy.test_kw_combinations",
+        "test.test_functools.TestLRUPy.test_lru",
+        "test.test_functools.TestTotalOrdering.test_total_ordering_lt",
+        "test.test_functools.TestSingleDispatch.test_compose_mro",
+        "test.test_functools.TestCachedProperty.test_cached",
+        "test.test_functools.TestCmpToKeyPy.test_cmp_to_key",
+    ),
+    "operator": (
+        "test.test_operator.PyOperatorTestCase.test_attrgetter",
+        "test.test_operator.PyOperatorTestCase.test_countOf",
+        "test.test_operator.PyOperatorTestCase.test_eq",
+    ),
+    "dataclasses": (
+        "test.test_dataclasses.TestHash.test_hash_rules",
+        "test.test_dataclasses.TestFrozen.test_inherit",
+        "test.test_dataclasses.TestReplace.test_initvar_with_default_value",
+        "test.test_dataclasses.TestMakeDataclass.test_keyword_field_names",
+        "test.test_dataclasses.TestDescriptors.test_set_name",
+    ),
+    "contextlib": (
+        "test.test_contextlib.TestExitStack.test_exit_exception_chaining",
+        "test.test_contextlib.TestExitStack.test_callback",
+        "test.test_contextlib.TestSuppress.test_exception_hierarchy",
+        "test.test_contextlib.ContextManagerTestCase.test_contextmanager_except_pep479",
+    ),
+    "ipaddress": (
+        "test.test_ipaddress.IpaddrUnitTest.testCollapsing",
+        "test.test_ipaddress.IpaddrUnitTest.testAddrExclude",
+        "test.test_ipaddress.ComparisonTests.test_mixed_type_ordering",
+        "test.test_ipaddress.AddressTestCase_v6.test_bad_address_split_v6_repeated_double_colon",
+    ),
+    "uuid": (
+        "test.test_uuid.TestUUIDWithoutExtModule.test_UUID",
+        "test.test_uuid.TestUUIDWithoutExtModule.test_uuid3",
+        "test.test_uuid.TestUUIDWithoutExtModule.test_uuid5",
+    ),
+    "array": (
+        "test.test_array.DoubleTest.test_byteswap",
+        "test.test_array.IntTest.test_overflow",
+        "test.test_array.UnicodeTest.test_unicode",
+    ),
+    "unicodedata": (
+        "test.test_unicodedata.UnicodeFunctionsTest.test_category",
+        "test.test_unicodedata.UnicodeFunctionsTest.test_east_asian_width",
+        "test.test_unicodedata.UnicodeFunctionsTest.test_decomposition",
+    ),
+    "calendar": (
+        "test.test_calendar.MondayTestCase.test_february",
+        "test.test_calendar.CalendarTestCase.test_itermonthdays4",
+        "test.test_calendar.LeapdaysTestCase.test_several_leapyears_in_range",
+    ),
+    "hashlib": (
+        "test.test_hashlib.HashLibTestCase.test_blake2b_vectors",
+        "test.test_hashlib.HashLibTestCase.test_case_sha256_3",
+        "test.test_hashlib.HashLibTestCase.test_case_md5_0",
+    ),
+    "gzip": (
+        "test.test_gzip.TestGzip.test_compress_mtime",
+        "test.test_gzip.TestGzip.test_decompress_limited",
+    ),
+    "bz2": (
+        "test.test_bz2.BZ2DecompressorTest.testDecompressChunks10",
+        "test.test_bz2.CompressDecompressTest.testDecompressMultiStream",
+    ),
+    "configparser": (
+        "test.test_configparser.ConfigParserTestCaseExtendedInterpolation.test_extended_interpolation",
+        "test.test_configparser.ConfigParserTestCase.test_interpolation",
+        "test.test_configparser.ConfigParserTestCase.test_case_sensitivity",
+    ),
+    "argparse": (
+        "test.test_argparse.TestParentParsers.test_groups_parents",
+        "test.test_argparse.TestSetDefaults.test_set_defaults_subparsers",
+        "test.test_argparse.TestAddSubparsers.test_dest",
+    ),
+    "plistlib": (
+        "test.test_plistlib.TestBinaryPlistlib.test_cycles",
+        "test.test_plistlib.TestPlistlib.test_bytes",
+    ),
+    "xml.etree": (
+        "test.test_xml_etree.ElementFindTest.test_findall",
+        "test.test_xml_etree.XMLPullParserTest.test_events",
+        "test.test_xml_etree.ElementTreeTest.test_entity",
+    ),
+    "html": (
+        "test.test_html.HtmlTests.test_unescape",
+    ),
 }
 
 
-def test_location(test_id):
-    """Split a test id into the source file path, relative to Lib/, and the class and method names."""
+def test_location(test_id, lib=None):
+    """Split a test id into the source file path, relative to Lib/, and the class and method names.
+    With an extracted Lib directory, a test module that is a package points to its __init__.py."""
     parts = test_id.split(".")
-    return "/".join(parts[:-2]) + ".py", parts[-2], parts[-1]
+    module = "/".join(parts[:-2])
+    if lib and (Path(lib) / module / "__init__.py").is_file():
+        return module + "/__init__.py", parts[-2], parts[-1]
+    return module + ".py", parts[-2], parts[-1]
 
 
 def test_line(test_id, lib):
     """Line of the test method in an extracted Lib directory, following base classes
     defined in the same file. None when the method is defined elsewhere."""
     import ast
-    path, cls, method = test_location(test_id)
+    import warnings
+    path, cls, method = test_location(test_id, lib)
     try:
-        tree = ast.parse((Path(lib) / path).read_text(encoding="utf-8"))
+        # test_fstring has invalid escape sequences on purpose.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            tree = ast.parse((Path(lib) / path).read_text(encoding="utf-8"))
     except (OSError, SyntaxError):
         return None
     classes = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
@@ -760,6 +929,6 @@ def source_url(test_id, lib=None, reference=REFERENCES[DEFAULT]):
     """Immutable link to an upstream test: the release tag, and the method line when known."""
     if test_id is None:
         return None
-    path = test_location(test_id)[0]
+    path = test_location(test_id, lib)[0]
     line = test_line(test_id, lib) if lib else None
     return reference.source_root + path + (f"#L{line}" if line else "")

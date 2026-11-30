@@ -50,6 +50,15 @@ class SourceLinkTests(unittest.TestCase):
             self.assertIn("/v3.11.17/", older)
             self.assertFalse(corpus.source_url("test.test_demo.Child.test_missing", lib).endswith("#L2"))
 
+    def test_a_package_test_module_links_to_its_init(self):
+        with TemporaryDirectory() as lib:
+            package = Path(lib, "test", "test_demo")
+            package.mkdir(parents=True)
+            (package / "__init__.py").write_text("class Demo:\n    def test_one(self):\n        pass\n",
+                                                 encoding="utf-8")
+            url = corpus.source_url("test.test_demo.Demo.test_one", lib)
+            self.assertTrue(url.endswith("/Lib/test/test_demo/__init__.py#L2"))
+
     def test_links_fall_back_to_the_file_without_sources(self):
         self.assertTrue(corpus.source_url("test.test_demo.Child.test_one").endswith("/Lib/test/test_demo.py"))
 
