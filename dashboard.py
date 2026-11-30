@@ -175,7 +175,16 @@ def reproduction(row, reference, copy):
     return "\n".join(header + lines[:-1] + [f"print(repr({lines[-1]}))"]) + "\n"
 
 
-def case_details(row, runtimes, copy, *, observed, reference=""):
+def case_outcome(outcome, copy, *, observed):
+    """The status badge, expanding to the runtime's observation or error underneath it."""
+    detail = describe_observation(outcome, copy) if observed else outcome_detail(outcome)
+    if not detail:
+        return badge(outcome, copy)
+    return (f'<details class="package-detail"><summary>{badge(outcome, copy)}</summary>'
+            f'<pre>{escape(detail)}</pre></details>')
+
+
+def case_details(row, copy, *, observed, reference=""):
     api = row.get("api")
     title = row["title"]
     label, description = (api, title) if api else (title, row["module"])
@@ -195,11 +204,6 @@ def case_details(row, runtimes, copy, *, observed, reference=""):
         )
     elif observed:
         contents.append(f'<p class="provenance">{escape(copy["upstreamNone"])}</p>')
-    for runtime in runtimes:
-        outcome = row["outcomes"][runtime["id"]]
-        detail = describe_observation(outcome, copy) if observed else outcome_detail(outcome)
-        if detail:
-            contents.append(f'<p class="detail-runtime">{escape(runtime["name"])}</p><pre>{escape(detail)}</pre>')
     details.append('<div class="case-detail">' + "".join(contents) + "</div>")
     return "<details>" + "".join(details) + "</details>"
 
@@ -210,10 +214,11 @@ def render_comparison(suite, report, copy):
     table_rows = []
     for row in rows:
         difference = any(outcome["status"] != "passed" for outcome in row["outcomes"].values())
-        details = case_details(row, runtimes, copy, observed=suite == "common", reference=report["reference"])
+        details = case_details(row, copy, observed=suite == "common", reference=report["reference"])
         fragment = anchor("case" if suite == "common" else "test", row["id"])
         cells = [f'<th scope="row">{permalink(fragment, copy)}{details}</th>']
-        cells.extend(f'<td>{badge(row["outcomes"][runtime["id"]], copy)}</td>' for runtime in runtimes)
+        cells.extend(f'<td>{case_outcome(row["outcomes"][runtime["id"]], copy, observed=suite == "common")}</td>'
+                     for runtime in runtimes)
         flag = " data-difference" if difference else ""
         if row.get("contract"):
             flag += f' data-contract="{escape(row["contract"])}"'
