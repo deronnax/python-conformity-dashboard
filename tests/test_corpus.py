@@ -53,6 +53,17 @@ class SourceLinkTests(unittest.TestCase):
     def test_links_fall_back_to_the_file_without_sources(self):
         self.assertTrue(corpus.source_url("test.test_demo.Child.test_one").endswith("/Lib/test/test_demo.py"))
 
+
+class UpstreamSelectionTests(unittest.TestCase):
+    def test_each_test_is_selected_once(self):
+        # The test id is the row's anchor on the page.
+        tests = [test for methods in corpus.UPSTREAM.values() for test in methods]
+        self.assertEqual(len(tests), len(set(tests)))
+        for test in tests:
+            with self.subTest(test=test):
+                self.assertTrue(test.startswith("test."))
+                self.assertGreaterEqual(test.count("."), 3)
+
 def completed(returncode, stderr="", stdout=""):
     return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
 
