@@ -125,7 +125,7 @@ def result(status, detail=""):
 def diagnostic(completed, directory):
     lines = (completed.stderr.strip() or completed.stdout.strip()).splitlines()
     selected = [line for line in lines if line.startswith("ERROR:")]
-    return "\n".join((selected or lines)[-3:]).replace(str(directory), "<test directory>")[:1000]
+    return "\n".join((selected or lines)[-3:]).replace(str(directory), "<test directory>")[-1000:]
 
 
 def canonical(name):
@@ -407,7 +407,7 @@ def install_and_import(package, runtime, executable, root, pip, tag, sources=())
             outcome = json.loads(imported.stdout.splitlines()[-1])
         except (IndexError, ValueError):
             return result("blocked", diagnostic(imported, root))
-        outcome["detail"] = outcome["detail"].replace(str(root), "<test directory>")[:1000]
+        outcome["detail"] = outcome["detail"].replace(str(root), "<test directory>")[-1000:]
         if sources:
             built = ", ".join(sources)
             outcome["detail"] = f"Built from the pure-Python sdist, no wheel for this interpreter: {built}. {outcome['detail']}".strip()
