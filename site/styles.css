@@ -84,7 +84,6 @@ code, pre { font-family: ui-monospace, Menlo, Consolas, monospace; }
 .case-title { display: block; margin-inline-start: 1.15rem; color: var(--muted); }
 .case-detail { margin: .6rem .1rem .25rem 1.15rem; }
 .case-detail pre { font-size: .84rem; background: #eaf1f2; margin: .3rem 0 .55rem; padding: .5rem; border-radius: .3rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.detail-runtime { margin-top: .65rem; font-weight: 650; }
 .contract, .provenance { margin: .45rem 0 0; color: var(--muted); }
 .summary-detail.cross-version, .version-note { color: #664500; }
 .version-note { display: block; font-size: .8rem; }

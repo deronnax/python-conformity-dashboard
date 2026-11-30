@@ -188,6 +188,12 @@ class ContractAndVersionTests(unittest.TestCase):
             self.assertIn("<select data-contract-filter>", page)
         self.assertEqual(saved["common"][0]["contract"], "cpython_behavior")
 
+    def test_errors_sit_under_their_status_badge(self):
+        data = self.data()
+        page = render(data)[0]["en"]
+        self.assertIn('<summary><span class="status different">Different</span></summary><pre>Returns None</pre>', page)
+        self.assertNotIn("detail-runtime", page)
+
     def test_cross_version_runtimes_are_labelled(self):
         pages, _ = render(self.data())
         note = COPY["crossVersionNote"].format(version="3.14")
