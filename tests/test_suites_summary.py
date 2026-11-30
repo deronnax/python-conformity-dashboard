@@ -34,19 +34,22 @@ class OutcomeTests(unittest.TestCase):
 
 class LauncherTests(unittest.TestCase):
     def test_runs_runtests_in_its_own_module(self):
-        """The launcher stands in for a missing gc.set_threshold, and runs runtests.py as __main__."""
+        """The launcher stands in for a missing gc.set_threshold and runs runtests.py as __main__.
+        Processes started with spawn run the launcher again, not runtests.py, so they get the no-op too."""
         import subprocess
         import sys
         with TemporaryDirectory() as directory:
             Path(directory, "conformity_launcher.py").write_text(test_suites.LAUNCHER, encoding="utf-8")
             Path(directory, "runtests.py").write_text(
-                "import gc, os\ngc.set_threshold(100)\nif __name__ == '__main__':\n"
-                "    print(os.path.basename(__file__))\n", encoding="utf-8")
+                "import gc, os\nfrom multiprocessing import spawn\ngc.set_threshold(100)\n"
+                "if __name__ == '__main__':\n"
+                "    print(os.path.basename(spawn.get_preparation_data('worker')['init_main_from_path']))\n",
+                encoding="utf-8")
             completed = subprocess.run(
                 [sys.executable, "-c", "import gc, runpy; del gc.set_threshold; "
                  "runpy.run_path('conformity_launcher.py', run_name='__main__')"],
                 cwd=directory, capture_output=True, text=True, timeout=60)
-        self.assertEqual(completed.stdout.strip(), "runtests.py", completed.stderr)
+        self.assertEqual(completed.stdout.strip(), "conformity_launcher.py", completed.stderr)
 
 
 class SummaryTests(unittest.TestCase):

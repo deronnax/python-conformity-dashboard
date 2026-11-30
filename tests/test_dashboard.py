@@ -118,6 +118,19 @@ class GenerateTests(unittest.TestCase):
         self.assertIn("<pre>killed</pre>", pages["en"])
         self.assertIn("1 min 15 s", pages["en"])
 
+    def test_a_suite_that_did_not_start_names_its_error(self):
+        import test_suites
+        base = {"suite": "django", "project": "Django", "version": "5.2.19", "duration": 6}
+        data = report()
+        data["suites"] = [test_suites.summarize({
+            "cpython": {**base, "runtime": "cpython", "status": "completed", "detail": "",
+                        "tests": {"a.T.one": "passed"}, "tracebacks": {}},
+            "pypy": {**base, "runtime": "pypy", "status": "blocked", "tests": {}, "tracebacks": {},
+                     "detail": "Traceback (most recent call last):\n  File x\nMemoryError: string pointer is null"},
+        })]
+        page = render(data)[0]["en"]
+        self.assertIn('Did not start<span class="version-note">MemoryError: string pointer is null</span>', page)
+
     def test_a_report_without_suites_says_so(self):
         pages, _ = render(report())
         self.assertIn(COPY["suitesEmpty"], pages["en"])

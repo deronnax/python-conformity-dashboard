@@ -102,7 +102,8 @@ class RecordingRunner(DiscoverRunner):
 # processes start with fork or spawn, and Python 3.14 starts them with forkserver on
 # Linux. runtests.py also tunes the garbage collector with gc.set_threshold, which
 # GraalPy lacks: a no-op stands in, and the page says so. The code of runtests.py
-# runs in this module, also in processes started with spawn, which import it again.
+# runs in this module, also in processes started with spawn, which run the file of
+# __main__ again: __file__ must stay the launcher's, or they would skip the no-op.
 LAUNCHER = '''import gc
 import multiprocessing
 import os
@@ -111,9 +112,9 @@ if not hasattr(gc, "set_threshold"):
     gc.set_threshold = lambda *thresholds: None
 if __name__ == "__main__" and multiprocessing.get_start_method() == "forkserver":
     multiprocessing.set_start_method("fork", force=True)
-__file__ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtests.py")
-with open(__file__, encoding="utf-8") as source:
-    exec(compile(source.read(), __file__, "exec"))
+runtests = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtests.py")
+with open(runtests, encoding="utf-8") as source:
+    exec(compile(source.read(), runtests, "exec"))
 '''
 NO_GC_THRESHOLD = "This interpreter has no gc.set_threshold, which runtests.py calls: the run replaces it with a no-op."
 # A test can report several outcomes, such as one per failing subtest: the most
