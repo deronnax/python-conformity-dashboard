@@ -25,6 +25,7 @@ COPY = {
     "permalink": "Link to this row",
     "importOnly": "Import only",
     "noCheck": "Import only: no functional check yet",
+    "knownIssueGraalpyUnicodedata": "GraalPy 24.2 has no unicodedata.decomposition: it was added in GraalPy 25.1. charset-normalizer calls it on every character it examines.",
     "checkTitle": "Functional check",
     "scenarioCode": "Code",
     "checkLevels": "{functional} with a functional check · {imported} import only",

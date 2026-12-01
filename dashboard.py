@@ -389,6 +389,17 @@ def blocker_text(blocker, copy):
     return copy["blockerUnknown"].format(name=blocker["requirement"])
 
 
+# Failures whose cause is known, by package and interpreter. The note only shows next to a failing outcome.
+KNOWN_ISSUES = {("charset-normalizer", "graalpy"): "knownIssueGraalpyUnicodedata"}
+
+
+def known_issue(project, runtime, outcome, copy):
+    key = KNOWN_ISSUES.get((project, runtime))
+    if not key or outcome["status"] == "passed":
+        return ""
+    return f'<span class="version-note">{escape(copy[key])}</span>'
+
+
 def package_cell(outcome, copy):
     blocker = outcome.get("blocker")
     if outcome["status"] == "passed" and outcome.get("level") == "import":
@@ -474,7 +485,8 @@ def render_packages(report, copy):
             f'<code class="package-module">{escape(module)}</code>{check_details(row, copy)}{copy_button(command, copy)}</th>',
             f'<td class="column-downloads">{escape(downloads)}</td>',
         ]
-        cells.extend(f'<td>{package_cell(row["outcomes"][runtime["id"]], copy)}</td>' for runtime in runtimes)
+        cells.extend(f'<td>{package_cell(row["outcomes"][runtime["id"]], copy)}'
+                     f'{known_issue(project, runtime["id"], row["outcomes"][runtime["id"]], copy)}</td>' for runtime in runtimes)
         listing.append(f'<tr id="{escape(fragment)}">' + "".join(cells) + "</tr>")
     last_date = date.fromisoformat(ranking["end"]) - timedelta(days=1)
     window = copy["packagesWindow"].format(start=ranking["start"], end=last_date)
