@@ -454,8 +454,12 @@ def main():
                 status = package["outcomes"][runtime]["status"]
                 counts[status] = counts.get(status, 0) + 1
             print(f"packages / {runtime}: {counts}")
-    return int(any(row["outcomes"]["cpython"]["status"] != "passed"
-                   for suite in ("common", "upstream") for row in report[suite]))
+    # A selected test whose method the sources no longer define where expected links to a whole file.
+    unlinked = [row["id"] for row in report["upstream"] if "#L" not in row["source"]]
+    for test_id in unlinked:
+        print(f"No source line for {test_id}: update the selection with select_upstream.py.")
+    return int(bool(unlinked) or any(row["outcomes"]["cpython"]["status"] != "passed"
+                                     for suite in ("common", "upstream") for row in report[suite]))
 
 
 if __name__ == "__main__":
