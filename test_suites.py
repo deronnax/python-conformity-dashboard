@@ -178,14 +178,6 @@ def output_tail(output, lines=30):
     return "\n".join(kept[-lines:])
 
 
-class Interrupted(Exception):
-    pass
-
-
-def interrupt(signum, frame):
-    raise Interrupted
-
-
 def available_memory():
     """The memory left on a Linux machine, which tells whether it ran out."""
     try:
@@ -210,21 +202,30 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
     command = [executable, "conformity_launcher.py", "--settings=conformity_settings", "--parallel=auto",
                "--noinput", *labels]
     started = time.monotonic()
-    # A SIGTERM sent to this script, as happened once during GraalPy 24.2's run on
-    # GitHub's runner after 28 minutes, stops the run but keeps the outcomes recorded so far.
-    previous = signal.signal(signal.SIGTERM, interrupt)
     # A session of its own, so a timeout also stops the worker processes.
     process = subprocess.Popen(command, cwd=source / "tests", env=environment, start_new_session=True,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    # A SIGTERM sent to this script, as happened during GraalPy 24.2's run on GitHub's
+    # runner, stops the suite but keeps the outcomes recorded so far. The handler only
+    # stops the suite: communicate() then reads the rest of the output and returns.
+    interrupted = []
+
+    def interrupt(signum, frame):
+        interrupted.append(round(time.monotonic() - started))
+        os.killpg(process.pid, signal.SIGKILL)
+
+    previous = signal.signal(signal.SIGTERM, interrupt)
     try:
         output, _ = process.communicate(timeout=timeout)
         status = "crash" if process.returncode < 0 else "completed"
-    except (subprocess.TimeoutExpired, Interrupted) as stop:
+    except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
         output, _ = process.communicate()
-        status = "timeout" if isinstance(stop, subprocess.TimeoutExpired) else "interrupted"
+        status = "timeout"
     finally:
         signal.signal(signal.SIGTERM, previous)
+    if interrupted:
+        status = "interrupted"
     duration = round(time.monotonic() - started)
     tests, tracebacks = read_outcomes(results)
     tracebacks = {test: text.replace(str(source), "<django>") for test, text in tracebacks.items()}
