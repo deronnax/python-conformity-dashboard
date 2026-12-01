@@ -24,6 +24,15 @@ class ContractTests(unittest.TestCase):
                         self.assertTrue(url.startswith(f"https://docs.python.org/{minor}/library/"))
                         self.assertIn("#", url)
 
+    def test_language_cases_link_to_the_language_reference(self):
+        for probe in corpus.PROBES:
+            if probe.contract == "language_spec":
+                with self.subTest(probe=probe.id):
+                    for minor, reference in REFERENCES.items():
+                        url = probe.contract_source(reference)
+                        self.assertTrue(url.startswith(f"https://docs.python.org/{minor}/reference/"), url)
+                        self.assertIn("#", url)
+
     def test_the_classification_names_only_existing_cases(self):
         self.assertEqual(set(corpus.CONTRACTS) - {probe.id for probe in corpus.PROBES}, set())
 

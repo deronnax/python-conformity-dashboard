@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urljoin
 
 
 from references import DEFAULT, REFERENCES
@@ -35,9 +36,10 @@ class Probe:
         return CONTRACTS.get(self.id, ("unclassified", None))[0]
 
     def contract_source(self, reference=REFERENCES[DEFAULT]):
-        """The paragraph of the reference version's documentation that states the expected result."""
+        """The paragraph of the reference version's documentation that states the expected result.
+        The language reference sits next to the library documentation, at ../reference/."""
         anchor = CONTRACTS.get(self.id, ("unclassified", None))[1]
-        return reference.docs_root + anchor if anchor else None
+        return urljoin(reference.docs_root, anchor) if anchor else None
 
 
 PROBES = (
@@ -416,6 +418,121 @@ PROBES = (
                       child = tasks.create_task(read(), context=context)
                   return child.result(), label.get()
           """),
+    # Code often relies on CPython's memory management without knowing it: an object
+    # freed at its last reference, a generator cleaned up when it is dropped.
+    Probe("gc-last-reference", "weakref.ref", "Free an object as soon as its last reference goes away",
+          "reference() is None", "bool: True", None,
+          setup="""
+              class Item:
+                  pass
+              item = Item()
+              reference = api(item)
+              del item
+          """),
+    Probe("gc-generator-dropped", "builtins.next", "Run the finally block of a generator dropped before its end",
+          "steps", "list: ['start', 'cleanup']", None,
+          setup="""
+              steps = []
+              def produce():
+                  steps.append('start')
+                  try:
+                      yield 1
+                  finally:
+                      steps.append('cleanup')
+              items = produce()
+              api(items)
+              del items
+          """),
+    Probe("gc-finalize", "weakref.finalize", "Run a finalizer once a collection frees the object",
+          "calls", "list: ['done']", None,
+          setup="""
+              import gc
+              class Item:
+                  pass
+              calls = []
+              item = Item()
+              api(item, calls.append, 'done')
+              del item
+              gc.collect()
+          """),
+    Probe("int-identity", "builtins.int", "Give equal large integers built separately distinct identities",
+          "api('1000') is api('1000')", "bool: False", None),
+    Probe("sys-getsizeof", "sys.getsizeof", "Report a larger size for a longer list",
+          "isinstance(api([]), int) and api(list(range(100))) > api([])", "bool: True", None),
+    # Mutation during iteration, which CPython detects.
+    Probe("dict-resize-iteration", "builtins.iter", "Detect a dictionary resized while iterating over it",
+          "next(keys)", "exception: RuntimeError", None,
+          setup="""
+              table = {'a': 1}
+              keys = api(table)
+              table['b'] = 2
+          """),
+    Probe("list-sort-mutation", "builtins.list.sort", "Detect a list mutated by its own sort key",
+          "api(items, key=key)", "exception: ValueError", None,
+          setup="""
+              items = [3, 1, 2]
+              def key(value):
+                  items.append(value)
+                  return value
+          """),
+    # Debuggers and coverage tools see the program through tracing.
+    Probe("sys-settrace", "sys.settrace", "Report call, line and return events to a trace function",
+          "events", "list: [('call', 'add'), ('line', 'add'), ('line', 'add'), ('return', 'add')]", None,
+          setup="""
+              events = []
+              def trace(frame, event, argument):
+                  events.append((event, frame.f_code.co_name))
+                  return trace
+              def add(a, b):
+                  total = a + b
+                  return total
+              api(trace)
+              add(1, 2)
+              api(None)
+          """),
+    # Limits must raise an exception, not crash the interpreter.
+    Probe("recursion-nested-repr", "builtins.repr", "Raise RecursionError for a deeply nested list",
+          "api(nested)", "exception: RecursionError", None,
+          setup="""
+              nested = []
+              for _ in range(1_000_000):
+                  nested = [nested]
+          """),
+    Probe("int-max-str-digits", "builtins.int", "Limit the digits of a decimal string conversion",
+          "api('1' * 5000)", "exception: ValueError", None),
+    Probe("format-negative-zero", "builtins.format", "Turn negative zero into zero with the z option",
+          "(api(-0.0001, 'z.1f'), api(-0.0001, '.1f'))", "tuple: ('0.0', '-0.0')", None),
+    Probe("unicode-alias", "unicodedata.lookup", "Look up a character by its name alias",
+          "ord(api('RS'))", "int: 30", None),
+    Probe("unicode-alias-literal", "builtins.eval", "Accept a name alias in a string literal escape",
+          r"""ord(api("'\\N{RS}'"))""", "int: 30", None),
+    Probe("hashlib-blake2b-size", "hashlib.blake2b", "Produce a BLAKE2b digest of a requested size",
+          "api(b'', digest_size=16).hexdigest()", "str: 'cae66941d9efbd404e4d88758ea67670'", None),
+    Probe("deque-threads", "collections.deque", "Append to a deque from several threads without losing items",
+          "len(items)", "int: 40000", None,
+          setup="""
+              import threading
+              items = api()
+              def work():
+                  for number in range(10000):
+                      items.append(number)
+              threads = [threading.Thread(target=work) for _ in range(4)]
+              for thread in threads:
+                  thread.start()
+              for thread in threads:
+                  thread.join()
+          """),
+    Probe("sqlite-decltypes-expression", "sqlite3.connect", "Read a computed column when declared types are parsed",
+          "connection.execute('select 1 + 1').fetchone()", "tuple: (2,)", None,
+          setup="connection = api(':memory:', detect_types=module.PARSE_DECLTYPES)"),
+    Probe("sqlite-converter", "sqlite3.register_converter", "Convert a column with the converter of its declared type",
+          "connection.execute('select value from example').fetchone()", "tuple: ((1, 2),)", None,
+          setup="""
+              api('pair', lambda raw: tuple(int(part) for part in raw.split(b',')))
+              connection = module.connect(':memory:', detect_types=module.PARSE_DECLTYPES)
+              connection.execute('create table example (value pair)')
+              connection.execute("insert into example values ('1,2')")
+          """),
 )
 
 
@@ -504,6 +621,30 @@ CONTRACTS = {
     "asyncio-taskgroup": ("stdlib_spec", "asyncio-task.html#task-groups"),
     "asyncio-cancel-sibling": ("stdlib_spec", "asyncio-task.html#task-groups"),
     "asyncio-context": ("stdlib_spec", "asyncio-task.html#asyncio.TaskGroup.create_task"),
+    # The data model calls reference counting a CPython implementation detail: other
+    # implementations free objects, and finalize generators, at a later collection.
+    "gc-last-reference": ("cpython_behavior", None),
+    "gc-generator-dropped": ("cpython_behavior", None),
+    "gc-finalize": ("stdlib_spec", "weakref.html#weakref.finalize"),
+    # The language only promises that equal integers compare equal, not their identity.
+    "int-identity": ("cpython_behavior", None),
+    "sys-getsizeof": ("stdlib_spec", "sys.html#sys.getsizeof"),
+    # Dictionary views "may raise a RuntimeError or fail to iterate over all entries".
+    "dict-resize-iteration": ("cpython_behavior", None),
+    # A CPython implementation detail: the effect of mutating a list during a sort is undefined.
+    "list-sort-mutation": ("cpython_behavior", None),
+    # A CPython implementation detail: settrace() "may not be available in all Python implementations".
+    "sys-settrace": ("cpython_behavior", None),
+    "recursion-nested-repr": ("stdlib_spec", "exceptions.html#RecursionError"),
+    "int-max-str-digits": ("stdlib_spec", "stdtypes.html#int-max-str-digits"),
+    "format-negative-zero": ("stdlib_spec", "string.html#format-specification-mini-language"),
+    "unicode-alias": ("stdlib_spec", "unicodedata.html#unicodedata.lookup"),
+    "unicode-alias-literal": ("language_spec", "../reference/lexical_analysis.html#escape-sequences"),
+    "hashlib-blake2b-size": ("stdlib_spec", "hashlib.html#hashlib.blake2b"),
+    # Deques "support thread-safe, memory efficient appends and pops from either side".
+    "deque-threads": ("stdlib_spec", "collections.html#collections.deque"),
+    "sqlite-decltypes-expression": ("stdlib_spec", "sqlite3.html#sqlite3.PARSE_DECLTYPES"),
+    "sqlite-converter": ("stdlib_spec", "sqlite3.html#sqlite3.register_converter"),
 }
 
 
