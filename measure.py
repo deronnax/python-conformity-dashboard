@@ -111,17 +111,53 @@ def extract_tests(archive, directory, reference):
     with tarfile.open(archive) as source:
         members = [item for item in source.getmembers() if item.name.startswith(test_path + "/")]
         source.extractall(directory, members, filter="data")
-    # The package initializer sets up a CPython-only backend even when the
-    # selected tests only need PyTest. CTest already skips an absent backend.
-    json_fixture = directory / test_path / "test_json" / "__init__.py"
-    fixture_source = json_fixture.read_text(encoding="utf-8")
-    accelerator_setup = "cjson.JSONDecodeError = cjson.decoder.JSONDecodeError = json.JSONDecodeError"
-    if fixture_source.count(accelerator_setup) != 1:
-        raise ValueError("Initialisation inattendue du harnais JSON.")
-    fixture_source = fixture_source.replace(accelerator_setup, "if cjson is not None:\n    " + accelerator_setup)
-    json_fixture.write_text(fixture_source, encoding="utf-8")
+    guard_harness(directory / test_path)
     # Keep the other contents of CPython's Lib off the target's import path.
     return directory / test_path
+
+
+def replace_once(path, original, replacement):
+    source = path.read_text(encoding="utf-8")
+    if source.count(original) != 1:
+        raise ValueError(f"Unexpected test harness: {original!r} should appear once in {path}.")
+    path.write_text(source.replace(original, replacement), encoding="utf-8")
+
+
+# Stands in for _opcode when the interpreter has no specializing compiler.
+OPCODE_GUARD = """
+try:
+    import _opcode
+except ImportError:
+    class _opcode:
+        ENABLE_SPECIALIZATION = ENABLE_SPECIALIZATION_FT = False
+"""
+INLINE_VALUES_GUARD = """
+try:
+    from _testinternalcapi import has_inline_values
+except ImportError:
+    has_inline_values = None
+"""
+
+
+def guard_harness(tests):
+    """Keep CPython-only modules that CPython's test harness imports from blocking every test."""
+    # The package initializer sets up a CPython-only backend even when the
+    # selected tests only need PyTest. CTest already skips an absent backend.
+    accelerator_setup = "cjson.JSONDecodeError = cjson.decoder.JSONDecodeError = json.JSONDecodeError"
+    replace_once(tests / "test_json" / "__init__.py", accelerator_setup,
+                 "if cjson is not None:\n    " + accelerator_setup)
+    # From Python 3.13, test.support imports _opcode, the internals of CPython's
+    # compiler, only to skip the tests that require its specializing interpreter.
+    # GraalPy has no _opcode, so no test would load: those tests are skipped instead.
+    support = tests / "support" / "__init__.py"
+    if "\nimport _opcode\n" in support.read_text(encoding="utf-8"):
+        replace_once(support, "\nimport _opcode\n", OPCODE_GUARD)
+    # From Python 3.13, test_class imports a helper of CPython's test build for its
+    # tests of the object layout, which are not selected.
+    test_class = tests / "test_class.py"
+    inline_values = "\nfrom _testinternalcapi import has_inline_values\n"
+    if inline_values in test_class.read_text(encoding="utf-8"):
+        replace_once(test_class, inline_values, INLINE_VALUES_GUARD)
 
 
 def result(status, detail=""):

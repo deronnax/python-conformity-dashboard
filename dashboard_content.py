@@ -129,7 +129,7 @@ COPY = {
     "performanceOnly": "RustPython provides no C API, so it is tested only on releases that publish a pure-Python wheel. The others show “Native code, not tested”.",
     "methodology": "Methodology and scope",
     "methodCases": "Shared cases compare observed types and values with CPython. For invalid inputs, they check whether callers can catch the exception using the expected public class.",
-    "methodUpstream": "The CPython tests view runs selected upstream test methods on CPython, PyPy, GraalPy and RustPython. The JSON test harness enables the CPython accelerator when available. Shared cases import the module as usual.",
+    "methodUpstream": "The CPython tests view runs selected upstream test methods on CPython, PyPy, GraalPy and RustPython. The tests come from the CPython sources of the measured version on every interpreter, including RustPython, whose binary contains its own modified copy of them. Modules internal to CPython that the test harness imports, such as _opcode, are optional. A test module the interpreter cannot compile is an error. Shared cases import the module as usual.",
     "methodScope": "These results apply to the cases, versions and platform shown. The shared cases cover APIs available in the reference CPython version. A module can be unavailable in a specific build. Each row links to the source test.",
     "reference": "CPython reference",
     "source": "View source test",
