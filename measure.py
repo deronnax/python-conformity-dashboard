@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -313,8 +314,43 @@ def benchmark_results(executables, cwd):
     return rows
 
 
-def upstream_results(executables, tests, cwd, reference=REFERENCES[DEFAULT]):
-    """Run the selected CPython test methods on the interpreters that target the same Python version."""
+# The last line of a test module that does not load because a module lacks a name.
+MISSING_NAME = re.compile(r"ImportError: cannot import name '(?P<name>\w+)' from '(?P<module>[\w.]+)'"
+                          r"|AttributeError: module '(?P<owner>[\w.]+)' has no attribute '(?P<attribute>\w+)'")
+
+
+def version_gap(outcome, runtime, language, reference, reference_python, cwd):
+    """Explanation when a test module does not load because the interpreter implements another
+    Python version, or ships the standard library of another release of the same version.
+    None for any other blocked measurement."""
+    if outcome["status"] != "blocked" or not language:
+        return None
+    name = RUNTIME_NAMES[runtime]
+    if language_mismatch(language, reference.cpython):
+        return (f"{name} implements Python {language}. This test module, written for Python {reference.minor}, "
+                f"does not load there.")
+    lines = outcome["detail"].strip().splitlines()
+    match = MISSING_NAME.match(lines[-1]) if lines and language != reference.cpython else None
+    if not match:
+        return None
+    module = match["module"] or match["owner"]
+    attribute = match["name"] or match["attribute"]
+    if module.split(".")[0] == "test":
+        return None
+    # Only a name that the reference defines in Python code: a missing name in a module
+    # written in C or Rust is a gap of the interpreter itself.
+    check = (f"import {module} as module; "
+             f"print(hasattr(module, {attribute!r}) and module.__file__.endswith('.py'))")
+    if invoke(reference_python, "-c", check, cwd=cwd) != "True":
+        return None
+    return (f"The test imports {module}.{attribute}, which the Python {reference.cpython} standard library "
+            f"defines in Python code. {name} ships the standard library of Python {language}, which lacks it.")
+
+
+def upstream_results(executables, tests, cwd, reference=REFERENCES[DEFAULT], languages=None):
+    """Run the selected CPython test methods on the interpreters that target the same Python version.
+    languages maps each interpreter to the Python version it implements."""
+    languages = languages or {}
     runtimes = [runtime for runtime in UPSTREAM_RUNTIMES if runtime in executables]
     rows = []
     for module, methods in UPSTREAM.items():
@@ -327,6 +363,11 @@ def upstream_results(executables, tests, cwd, reference=REFERENCES[DEFAULT]):
                     outcomes[runtime] = observation if isinstance(observation, dict) else json.loads(observation)
                 except ValueError:
                     outcomes[runtime] = result("blocked", observation)
+            for runtime in runtimes[1:]:
+                note = version_gap(outcomes[runtime], runtime, languages.get(runtime), reference,
+                                   executables["cpython"], cwd)
+                if note:
+                    outcomes[runtime] = result("versionGap", f"{note}\n\n{outcomes[runtime]['detail']}")
             if outcomes["cpython"]["status"] != "passed":
                 for runtime in runtimes[1:]:
                     observed = outcomes[runtime]
@@ -387,7 +428,8 @@ def main():
                 "notes": list(reference.notes),
                 "runtimes": runtimes,
                 "common": comparisons(executables, directory, tests.parent, reference),
-                "upstream": upstream_results(executables, tests, directory, reference),
+                "upstream": upstream_results(executables, tests, directory, reference,
+                                             {item["id"]: item["language"] for item in runtimes}),
                 "benchmarks": benchmarks,
                 "applications": application_results(executables, directory, invoke, reference.numpy) if args.applications else [],
                 "packages": package_results({runtime: path for runtime, path in executables.items() if runtime not in NOT_IN_PACKAGES},
