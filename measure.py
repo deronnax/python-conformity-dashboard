@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from textwrap import dedent, indent
@@ -347,33 +348,45 @@ def version_gap(outcome, runtime, language, reference, reference_python, cwd):
             f"defines in Python code. {name} ships the standard library of Python {language}, which lacks it.")
 
 
+def upstream_outcome(executable, tests, method, cwd):
+    """Run one CPython test in a directory of its own: the tests write their temporary files,
+    named after test.support.os_helper.TESTFN, in the current directory."""
+    directory = tempfile.mkdtemp(prefix="upstream-", dir=cwd)
+    try:
+        observation = invoke(executable, str(ROOT / "upstream.py"), str(tests.parent.absolute()), method,
+                             cwd=directory)
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+    try:
+        return observation if isinstance(observation, dict) else json.loads(observation)
+    except ValueError:
+        return result("blocked", observation)
+
+
 def upstream_results(executables, tests, cwd, reference=REFERENCES[DEFAULT], languages=None):
-    """Run the selected CPython test methods on the interpreters that target the same Python version.
+    """Run the selected CPython test methods on the interpreters that target the same Python version,
+    one process per test and interpreter, as many at a time as the machine has cores.
     languages maps each interpreter to the Python version it implements."""
     languages = languages or {}
     runtimes = [runtime for runtime in UPSTREAM_RUNTIMES if runtime in executables]
+    selected = [(module, method) for module, methods in UPSTREAM.items() for method in methods]
+    with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
+        jobs = {(method, runtime): pool.submit(upstream_outcome, executables[runtime], tests, method, cwd)
+                for _, method in selected for runtime in runtimes}
     rows = []
-    for module, methods in UPSTREAM.items():
-        for method in methods:
-            outcomes = {}
-            for runtime in runtimes:
-                observation = invoke(executables[runtime], str(ROOT / "upstream.py"),
-                                     str(tests.parent), method, cwd=cwd)
-                try:
-                    outcomes[runtime] = observation if isinstance(observation, dict) else json.loads(observation)
-                except ValueError:
-                    outcomes[runtime] = result("blocked", observation)
+    for module, method in selected:
+        outcomes = {runtime: jobs[(method, runtime)].result() for runtime in runtimes}
+        for runtime in runtimes[1:]:
+            note = version_gap(outcomes[runtime], runtime, languages.get(runtime), reference,
+                               executables["cpython"], cwd)
+            if note:
+                outcomes[runtime] = result("versionGap", f"{note}\n\n{outcomes[runtime]['detail']}")
+        if outcomes["cpython"]["status"] != "passed":
             for runtime in runtimes[1:]:
-                note = version_gap(outcomes[runtime], runtime, languages.get(runtime), reference,
-                                   executables["cpython"], cwd)
-                if note:
-                    outcomes[runtime] = result("versionGap", f"{note}\n\n{outcomes[runtime]['detail']}")
-            if outcomes["cpython"]["status"] != "passed":
-                for runtime in runtimes[1:]:
-                    observed = outcomes[runtime]
-                    outcomes[runtime] = result("unverified", f"Observed status: {observed['status']}\n{observed['detail']}")
-            rows.append({"id": method, "module": module, "title": method.split(".")[-1],
-                         "source": source_url(method, tests.parent, reference), "sourceTest": method, "outcomes": outcomes})
+                observed = outcomes[runtime]
+                outcomes[runtime] = result("unverified", f"Observed status: {observed['status']}\n{observed['detail']}")
+        rows.append({"id": method, "module": module, "title": method.split(".")[-1],
+                     "source": source_url(method, tests.parent, reference), "sourceTest": method, "outcomes": outcomes})
     return rows
 
 
