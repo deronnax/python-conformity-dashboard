@@ -35,6 +35,16 @@ class OutcomeTests(unittest.TestCase):
         output = "Ran 10 tests\njava.lang.IllegalStateException: boom\n" + "\tat com.oracle.Frame.call(Frame.java:1)\n" * 500
         self.assertEqual(test_suites.output_tail(output, lines=2), "Ran 10 tests\njava.lang.IllegalStateException: boom")
 
+    def test_a_run_completes_only_with_the_unittest_summary(self):
+        tests = {"a.T.one": "passed"}
+        finished = "....F\n----\nRan 18196 tests in 215.004s\n\nFAILED (failures=1)\n"
+        stopped = ("....EE\nTraceback (most recent call last):\nmultiprocessing.pool.MaybeEncodingError: "
+                   "Error sending result\n")
+        self.assertEqual(test_suites.final_status("completed", tests, finished), "completed")
+        self.assertEqual(test_suites.final_status("completed", tests, stopped), "aborted")
+        self.assertEqual(test_suites.final_status("completed", {}, stopped), "blocked")
+        self.assertEqual(test_suites.final_status("timeout", tests, stopped), "timeout")
+
 
 class LauncherTests(unittest.TestCase):
     def test_runs_runtests_in_its_own_module(self):

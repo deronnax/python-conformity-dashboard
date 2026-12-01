@@ -154,6 +154,23 @@ def read_outcomes(path):
     return tests, tracebacks
 
 
+# The summary unittest prints once every test has run.
+FINISHED = re.compile(r"^Ran \d+ tests? in ", re.MULTILINE)
+
+
+def final_status(status, tests, output):
+    """A process that exited by itself completed the run only if unittest printed its summary."""
+    if status != "completed":
+        return status
+    if not tests:
+        return "blocked"
+    if not FINISHED.search(output):
+        # The runner stopped on an exception, as Django's parallel runner does when a
+        # worker cannot send a result back.
+        return "aborted"
+    return status
+
+
 def output_tail(output, lines=30):
     """The end of a run's output, without the frames of Java stack traces: GraalPy prints
     hundreds of them under an internal error, which would push its message out."""
@@ -186,8 +203,7 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
     duration = round(time.monotonic() - started)
     tests, tracebacks = read_outcomes(results)
     tracebacks = {test: text.replace(str(source), "<django>") for test, text in tracebacks.items()}
-    if status == "completed" and not tests:
-        status = "blocked"
+    status = final_status(status, tests, output)
     tail = output_tail(output) if status != "completed" else ""
     return {"suite": "django", "project": PROJECT, "version": VERSION, "runtime": runtime, "status": status,
             "duration": duration, "detail": tail, "note": note, "tests": tests, "tracebacks": tracebacks}
