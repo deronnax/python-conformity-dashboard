@@ -31,6 +31,10 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(test_suites.message("Traceback\n  File x\nTypeError: <obj at 0x7f00ab>\n"),
                          "TypeError: <obj at 0x…>")
 
+    def test_the_output_tail_skips_java_frames(self):
+        output = "Ran 10 tests\njava.lang.IllegalStateException: boom\n" + "\tat com.oracle.Frame.call(Frame.java:1)\n" * 500
+        self.assertEqual(test_suites.output_tail(output, lines=2), "Ran 10 tests\njava.lang.IllegalStateException: boom")
+
 
 class LauncherTests(unittest.TestCase):
     def test_runs_runtests_in_its_own_module(self):

@@ -154,6 +154,13 @@ def read_outcomes(path):
     return tests, tracebacks
 
 
+def output_tail(output, lines=30):
+    """The end of a run's output, without the frames of Java stack traces: GraalPy prints
+    hundreds of them under an internal error, which would push its message out."""
+    kept = [line for line in output.strip().splitlines() if not line.startswith("\tat ")]
+    return "\n".join(kept[-lines:])
+
+
 def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
     source = prepare_source(directory)
     results = directory / "results.jsonl"
@@ -181,7 +188,7 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
     tracebacks = {test: text.replace(str(source), "<django>") for test, text in tracebacks.items()}
     if status == "completed" and not tests:
         status = "blocked"
-    tail = "\n".join(output.strip().splitlines()[-30:]) if status != "completed" else ""
+    tail = output_tail(output) if status != "completed" else ""
     return {"suite": "django", "project": PROJECT, "version": VERSION, "runtime": runtime, "status": status,
             "duration": duration, "detail": tail, "note": note, "tests": tests, "tracebacks": tracebacks}
 
