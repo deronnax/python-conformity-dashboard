@@ -19,6 +19,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -102,7 +103,8 @@ class RecordingRunner(DiscoverRunner):
 # processes start with fork or spawn, and Python 3.14 starts them with forkserver on
 # Linux. runtests.py also tunes the garbage collector with gc.set_threshold, which
 # GraalPy lacks: a no-op stands in, and the page says so. The code of runtests.py
-# runs in this module, also in processes started with spawn, which import it again.
+# runs in this module, also in processes started with spawn, which run the file of
+# __main__ again: __file__ must stay the launcher's, or they would skip the no-op.
 LAUNCHER = '''import gc
 import multiprocessing
 import os
@@ -111,11 +113,17 @@ if not hasattr(gc, "set_threshold"):
     gc.set_threshold = lambda *thresholds: None
 if __name__ == "__main__" and multiprocessing.get_start_method() == "forkserver":
     multiprocessing.set_start_method("fork", force=True)
-__file__ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtests.py")
-with open(__file__, encoding="utf-8") as source:
-    exec(compile(source.read(), __file__, "exec"))
+runtests = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtests.py")
+with open(runtests, encoding="utf-8") as source:
+    exec(compile(source.read(), runtests, "exec"))
 '''
-NO_GC_THRESHOLD = "This interpreter has no gc.set_threshold, which runtests.py calls: the run replaces it with a no-op."
+# By default, each GraalPy process lets its heap grow to 80% of the machine's memory
+# before collecting. With four workers, GraalPy 24.2 filled the 16 GB of GitHub's
+# runner after 27 minutes and the runner died. GraalPy 24.2 reads GRAAL_PYTHON_ARGS
+# in every process, the workers included. GraalPy 25 appends it to sys.argv instead,
+# where Django's runner rejects it, so the limit is set only where it is read.
+GRAALPY_HEAP = "--vm.XX:MaximumHeapSizePercent=15"
+NO_GC_THRESHOLD ="This interpreter has no gc.set_threshold, which runtests.py calls: the run replaces it with a no-op."
 # A test can report several outcomes, such as one per failing subtest: the most
 # severe one is kept.
 SEVERITY = {"error": 4, "failure": 3, "unexpectedSuccess": 2, "passed": 1, "skipped": 0, "expectedFailure": 0}
@@ -153,12 +161,81 @@ def read_outcomes(path):
     return tests, tracebacks
 
 
+# The summary unittest prints once every test has run.
+FINISHED = re.compile(r"^Ran \d+ tests? in ", re.MULTILINE)
+
+
+def final_status(status, tests, output):
+    """A process that exited by itself completed the run only if unittest printed its summary."""
+    if status != "completed":
+        return status
+    if not tests:
+        return "blocked"
+    if not FINISHED.search(output):
+        # The runner stopped on an exception, as Django's parallel runner does when a
+        # worker cannot send a result back.
+        return "aborted"
+    return status
+
+
+def output_tail(output, lines=30):
+    """The end of a run's output, without the frames of Java stack traces: GraalPy prints
+    hundreds of them under an internal error, which would push its message out."""
+    kept = [line for line in output.strip().splitlines() if not line.startswith("\tat ")]
+    return "\n".join(kept[-lines:])
+
+
+def available_megabytes():
+    """The memory left on a Linux machine, or None elsewhere."""
+    try:
+        with open("/proc/meminfo", encoding="ascii") as meminfo:
+            for line in meminfo:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except OSError:
+        pass
+    return None
+
+
+def available_memory():
+    """The memory left, as a sentence, which tells whether the machine ran out."""
+    available = available_megabytes()
+    return "" if available is None else f" Memory available then: {available} MB."
+
+
+# Below this much free memory, GitHub's runner can stop answering and the job is lost
+# with every outcome: on GraalPy 24.2 the runner died at about 300 MB, even with the
+# heap limit, because much of each process's memory lies outside its Java heap.
+LOW_MEMORY = 1024
+
+
+def watch_memory(process, finished, stopped, interval=2):
+    """Stops the suite when the machine runs low on memory, keeping the outcomes so far."""
+    while not finished.wait(interval):
+        available = available_megabytes()
+        if available is not None and available < LOW_MEMORY:
+            stopped.append(available)
+            os.killpg(process.pid, signal.SIGKILL)
+            return
+
+
+def reads_launcher_options(executable, environment, options):
+    """Whether the interpreter takes GRAAL_PYTHON_ARGS as its own options rather than
+    passing them on to the script in sys.argv."""
+    trial = dict(environment, GRAAL_PYTHON_ARGS=options)
+    probe = subprocess.run([executable, "-c", "import sys; print(sys.argv)"],
+                           capture_output=True, text=True, env=trial, timeout=300)
+    return probe.returncode == 0 and probe.stdout.strip() == "['-c']"
+
+
 def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
     source = prepare_source(directory)
     results = directory / "results.jsonl"
     inherited = ("PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR")
     environment = {key: os.environ[key] for key in inherited if key in os.environ}
     environment.update(PYTHONPATH=str(source), CONFORMITY_RESULTS=str(results))
+    if runtime == "graalpy" and reads_launcher_options(executable, environment, GRAALPY_HEAP):
+        environment["GRAAL_PYTHON_ARGS"] = GRAALPY_HEAP
     probe = subprocess.run([executable, "-c", "import gc; print(hasattr(gc, 'set_threshold'))"],
                            capture_output=True, text=True, env=environment, timeout=300)
     note = NO_GC_THRESHOLD if probe.stdout.strip() == "False" else ""
@@ -168,6 +245,19 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
     # A session of its own, so a timeout also stops the worker processes.
     process = subprocess.Popen(command, cwd=source / "tests", env=environment, start_new_session=True,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    # A SIGTERM sent to this script, as happened during GraalPy 24.2's run on GitHub's
+    # runner, stops the suite but keeps the outcomes recorded so far. The handler only
+    # stops the suite: communicate() then reads the rest of the output and returns.
+    interrupted = []
+
+    def interrupt(signum, frame):
+        interrupted.append(round(time.monotonic() - started))
+        os.killpg(process.pid, signal.SIGKILL)
+
+    previous = signal.signal(signal.SIGTERM, interrupt)
+    finished, low_memory = threading.Event(), []
+    watcher = threading.Thread(target=watch_memory, args=(process, finished, low_memory), daemon=True)
+    watcher.start()
     try:
         output, _ = process.communicate(timeout=timeout)
         status = "crash" if process.returncode < 0 else "completed"
@@ -175,12 +265,23 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
         os.killpg(process.pid, signal.SIGKILL)
         output, _ = process.communicate()
         status = "timeout"
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        finished.set()
+        watcher.join()
+    if interrupted:
+        status = "interrupted"
+    elif low_memory:
+        status = "outOfMemory"
     duration = round(time.monotonic() - started)
     tests, tracebacks = read_outcomes(results)
     tracebacks = {test: text.replace(str(source), "<django>") for test, text in tracebacks.items()}
-    if status == "completed" and not tests:
-        status = "blocked"
-    tail = "\n".join(output.strip().splitlines()[-30:]) if status != "completed" else ""
+    status = final_status(status, tests, output)
+    tail = output_tail(output) if status != "completed" else ""
+    if status == "interrupted":
+        tail += f"\nThe measurement received SIGTERM after {duration // 60} min.{available_memory()}"
+    elif status == "outOfMemory":
+        tail += f"\nThe machine had {low_memory[0]} MB of memory left after {duration // 60} min."
     return {"suite": "django", "project": PROJECT, "version": VERSION, "runtime": runtime, "status": status,
             "duration": duration, "detail": tail, "note": note, "tests": tests, "tracebacks": tracebacks}
 

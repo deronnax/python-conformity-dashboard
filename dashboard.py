@@ -341,6 +341,9 @@ def render_suites(report, copy):
             counts = outcome["counts"]
             failed = counts.get("failure", 0) + counts.get("unexpectedSuccess", 0)
             status = escape(copy["suiteStatuses"][outcome["status"]])
+            if outcome["status"] in ("blocked", "aborted", "interrupted", "outOfMemory") and outcome.get("detail"):
+                # The exception that stopped the run.
+                status += f'<span class="version-note">{escape(test_suites.message(outcome["detail"]))}</span>'
             if outcome.get("detail"):
                 status = f'<details class="package-detail"><summary>{status}</summary><pre>{escape(outcome["detail"])}</pre></details>'
             if outcome.get("note"):

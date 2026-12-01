@@ -31,22 +31,107 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(test_suites.message("Traceback\n  File x\nTypeError: <obj at 0x7f00ab>\n"),
                          "TypeError: <obj at 0x…>")
 
+    def test_the_output_tail_skips_java_frames(self):
+        output = "Ran 10 tests\njava.lang.IllegalStateException: boom\n" + "\tat com.oracle.Frame.call(Frame.java:1)\n" * 500
+        self.assertEqual(test_suites.output_tail(output, lines=2), "Ran 10 tests\njava.lang.IllegalStateException: boom")
+
+    def test_a_run_completes_only_with_the_unittest_summary(self):
+        tests = {"a.T.one": "passed"}
+        finished = "....F\n----\nRan 18196 tests in 215.004s\n\nFAILED (failures=1)\n"
+        stopped = ("....EE\nTraceback (most recent call last):\nmultiprocessing.pool.MaybeEncodingError: "
+                   "Error sending result\n")
+        self.assertEqual(test_suites.final_status("completed", tests, finished), "completed")
+        self.assertEqual(test_suites.final_status("completed", tests, stopped), "aborted")
+        self.assertEqual(test_suites.final_status("completed", {}, stopped), "blocked")
+        self.assertEqual(test_suites.final_status("timeout", tests, stopped), "timeout")
+
+    def test_a_sigterm_keeps_the_outcomes_recorded_so_far(self):
+        import signal
+        import sys
+        from unittest import mock
+
+        def prepare(directory):
+            tests = directory / "django" / "tests"
+            tests.mkdir(parents=True)
+            # The suite records one outcome, then sends SIGTERM to the measuring script.
+            (tests / "conformity_launcher.py").write_text(
+                "import json, os, signal, time\n"
+                "with open(os.environ['CONFORMITY_RESULTS'], 'a') as record:\n"
+                "    record.write(json.dumps({'id': 'a.T.one', 'status': 'passed'}) + '\\n')\n"
+                "print('first test done', flush=True)\n"
+                "os.kill(os.getppid(), signal.SIGTERM)\n"
+                "time.sleep(60)\n", encoding="utf-8")
+            return directory / "django"
+
+        handler = signal.getsignal(signal.SIGTERM)
+        with TemporaryDirectory() as directory, mock.patch.object(test_suites, "prepare_source", prepare):
+            raw = test_suites.run("pypy", sys.executable, Path(directory), timeout=50)
+        self.assertEqual(raw["status"], "interrupted")
+        self.assertEqual(raw["tests"], {"a.T.one": "passed"})
+        self.assertIn("first test done", raw["detail"])
+        self.assertIn("received SIGTERM after 0 min", raw["detail"])
+        self.assertLess(raw["duration"], 30)
+        self.assertIs(signal.getsignal(signal.SIGTERM), handler)
+
+    def test_a_machine_low_on_memory_stops_the_suite_and_keeps_its_outcomes(self):
+        import sys
+        from unittest import mock
+
+        def prepare(directory):
+            tests = directory / "django" / "tests"
+            tests.mkdir(parents=True)
+            (tests / "conformity_launcher.py").write_text(
+                "import json, os, time\n"
+                "with open(os.environ['CONFORMITY_RESULTS'], 'a') as record:\n"
+                "    record.write(json.dumps({'id': 'a.T.one', 'status': 'passed'}) + '\\n')\n"
+                "print('first test done', flush=True)\n"
+                "time.sleep(60)\n", encoding="utf-8")
+            return directory / "django"
+
+        memory = iter([4000, 300])
+        with TemporaryDirectory() as directory, mock.patch.object(test_suites, "prepare_source", prepare), \
+                mock.patch.object(test_suites, "available_megabytes", lambda: next(memory, 300)):
+            raw = test_suites.run("pypy", sys.executable, Path(directory), timeout=50)
+        self.assertEqual(raw["status"], "outOfMemory")
+        self.assertEqual(raw["tests"], {"a.T.one": "passed"})
+        self.assertIn("first test done", raw["detail"])
+        self.assertIn("had 300 MB of memory left after 0 min", raw["detail"])
+        self.assertLess(raw["duration"], 30)
+
+
+class LauncherOptionTests(unittest.TestCase):
+    def test_options_are_set_only_where_the_launcher_reads_them(self):
+        """GraalPy 24.2 reads GRAAL_PYTHON_ARGS; GraalPy 25 appends it to sys.argv."""
+        import os
+        import sys
+        with TemporaryDirectory() as directory:
+            appends = Path(directory, "appends")
+            appends.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@" "$GRAAL_PYTHON_ARGS"\n', encoding="utf-8")
+            appends.chmod(0o755)
+            environment = {"PATH": os.environ["PATH"]}
+            self.assertTrue(test_suites.reads_launcher_options(sys.executable, environment, "--option"))
+            self.assertFalse(test_suites.reads_launcher_options(str(appends), environment, "--option"))
+        self.assertNotIn("GRAAL_PYTHON_ARGS", environment)
+
 
 class LauncherTests(unittest.TestCase):
     def test_runs_runtests_in_its_own_module(self):
-        """The launcher stands in for a missing gc.set_threshold, and runs runtests.py as __main__."""
+        """The launcher stands in for a missing gc.set_threshold and runs runtests.py as __main__.
+        Processes started with spawn run the launcher again, not runtests.py, so they get the no-op too."""
         import subprocess
         import sys
         with TemporaryDirectory() as directory:
             Path(directory, "conformity_launcher.py").write_text(test_suites.LAUNCHER, encoding="utf-8")
             Path(directory, "runtests.py").write_text(
-                "import gc, os\ngc.set_threshold(100)\nif __name__ == '__main__':\n"
-                "    print(os.path.basename(__file__))\n", encoding="utf-8")
+                "import gc, os\nfrom multiprocessing import spawn\ngc.set_threshold(100)\n"
+                "if __name__ == '__main__':\n"
+                "    print(os.path.basename(spawn.get_preparation_data('worker')['init_main_from_path']))\n",
+                encoding="utf-8")
             completed = subprocess.run(
                 [sys.executable, "-c", "import gc, runpy; del gc.set_threshold; "
                  "runpy.run_path('conformity_launcher.py', run_name='__main__')"],
                 cwd=directory, capture_output=True, text=True, timeout=60)
-        self.assertEqual(completed.stdout.strip(), "runtests.py", completed.stderr)
+        self.assertEqual(completed.stdout.strip(), "conformity_launcher.py", completed.stderr)
 
 
 class SummaryTests(unittest.TestCase):
