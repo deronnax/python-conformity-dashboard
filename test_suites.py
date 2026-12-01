@@ -178,6 +178,26 @@ def output_tail(output, lines=30):
     return "\n".join(kept[-lines:])
 
 
+class Interrupted(Exception):
+    pass
+
+
+def interrupt(signum, frame):
+    raise Interrupted
+
+
+def available_memory():
+    """The memory left on a Linux machine, which tells whether it ran out."""
+    try:
+        with open("/proc/meminfo", encoding="ascii") as meminfo:
+            for line in meminfo:
+                if line.startswith("MemAvailable:"):
+                    return f" Memory available then: {int(line.split()[1]) // 1024} MB."
+    except OSError:
+        pass
+    return ""
+
+
 def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
     source = prepare_source(directory)
     results = directory / "results.jsonl"
@@ -190,21 +210,28 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
     command = [executable, "conformity_launcher.py", "--settings=conformity_settings", "--parallel=auto",
                "--noinput", *labels]
     started = time.monotonic()
+    # A SIGTERM sent to this script, as happened once during GraalPy 24.2's run on
+    # GitHub's runner after 28 minutes, stops the run but keeps the outcomes recorded so far.
+    previous = signal.signal(signal.SIGTERM, interrupt)
     # A session of its own, so a timeout also stops the worker processes.
     process = subprocess.Popen(command, cwd=source / "tests", env=environment, start_new_session=True,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     try:
         output, _ = process.communicate(timeout=timeout)
         status = "crash" if process.returncode < 0 else "completed"
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, Interrupted) as stop:
         os.killpg(process.pid, signal.SIGKILL)
         output, _ = process.communicate()
-        status = "timeout"
+        status = "timeout" if isinstance(stop, subprocess.TimeoutExpired) else "interrupted"
+    finally:
+        signal.signal(signal.SIGTERM, previous)
     duration = round(time.monotonic() - started)
     tests, tracebacks = read_outcomes(results)
     tracebacks = {test: text.replace(str(source), "<django>") for test, text in tracebacks.items()}
     status = final_status(status, tests, output)
     tail = output_tail(output) if status != "completed" else ""
+    if status == "interrupted":
+        tail += f"\nThe measurement received SIGTERM after {duration // 60} min.{available_memory()}"
     return {"suite": "django", "project": PROJECT, "version": VERSION, "runtime": runtime, "status": status,
             "duration": duration, "detail": tail, "note": note, "tests": tests, "tracebacks": tracebacks}
 

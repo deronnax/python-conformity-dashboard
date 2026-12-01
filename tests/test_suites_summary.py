@@ -45,6 +45,34 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(test_suites.final_status("completed", {}, stopped), "blocked")
         self.assertEqual(test_suites.final_status("timeout", tests, stopped), "timeout")
 
+    def test_a_sigterm_keeps_the_outcomes_recorded_so_far(self):
+        import signal
+        import sys
+        from unittest import mock
+
+        def prepare(directory):
+            tests = directory / "django" / "tests"
+            tests.mkdir(parents=True)
+            # The suite records one outcome, then sends SIGTERM to the measuring script.
+            (tests / "conformity_launcher.py").write_text(
+                "import json, os, signal, time\n"
+                "with open(os.environ['CONFORMITY_RESULTS'], 'a') as record:\n"
+                "    record.write(json.dumps({'id': 'a.T.one', 'status': 'passed'}) + '\\n')\n"
+                "print('first test done', flush=True)\n"
+                "os.kill(os.getppid(), signal.SIGTERM)\n"
+                "time.sleep(60)\n", encoding="utf-8")
+            return directory / "django"
+
+        handler = signal.getsignal(signal.SIGTERM)
+        with TemporaryDirectory() as directory, mock.patch.object(test_suites, "prepare_source", prepare):
+            raw = test_suites.run("pypy", sys.executable, Path(directory), timeout=50)
+        self.assertEqual(raw["status"], "interrupted")
+        self.assertEqual(raw["tests"], {"a.T.one": "passed"})
+        self.assertIn("first test done", raw["detail"])
+        self.assertIn("received SIGTERM after 0 min", raw["detail"])
+        self.assertLess(raw["duration"], 30)
+        self.assertIs(signal.getsignal(signal.SIGTERM), handler)
+
 
 class LauncherTests(unittest.TestCase):
     def test_runs_runtests_in_its_own_module(self):
