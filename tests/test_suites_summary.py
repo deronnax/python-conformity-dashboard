@@ -73,6 +73,46 @@ class OutcomeTests(unittest.TestCase):
         self.assertLess(raw["duration"], 30)
         self.assertIs(signal.getsignal(signal.SIGTERM), handler)
 
+    def test_a_machine_low_on_memory_stops_the_suite_and_keeps_its_outcomes(self):
+        import sys
+        from unittest import mock
+
+        def prepare(directory):
+            tests = directory / "django" / "tests"
+            tests.mkdir(parents=True)
+            (tests / "conformity_launcher.py").write_text(
+                "import json, os, time\n"
+                "with open(os.environ['CONFORMITY_RESULTS'], 'a') as record:\n"
+                "    record.write(json.dumps({'id': 'a.T.one', 'status': 'passed'}) + '\\n')\n"
+                "print('first test done', flush=True)\n"
+                "time.sleep(60)\n", encoding="utf-8")
+            return directory / "django"
+
+        memory = iter([4000, 300])
+        with TemporaryDirectory() as directory, mock.patch.object(test_suites, "prepare_source", prepare), \
+                mock.patch.object(test_suites, "available_megabytes", lambda: next(memory, 300)):
+            raw = test_suites.run("pypy", sys.executable, Path(directory), timeout=50)
+        self.assertEqual(raw["status"], "outOfMemory")
+        self.assertEqual(raw["tests"], {"a.T.one": "passed"})
+        self.assertIn("first test done", raw["detail"])
+        self.assertIn("had 300 MB of memory left after 0 min", raw["detail"])
+        self.assertLess(raw["duration"], 30)
+
+
+class LauncherOptionTests(unittest.TestCase):
+    def test_options_are_set_only_where_the_launcher_reads_them(self):
+        """GraalPy 24.2 reads GRAAL_PYTHON_ARGS; GraalPy 25 appends it to sys.argv."""
+        import os
+        import sys
+        with TemporaryDirectory() as directory:
+            appends = Path(directory, "appends")
+            appends.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@" "$GRAAL_PYTHON_ARGS"\n', encoding="utf-8")
+            appends.chmod(0o755)
+            environment = {"PATH": os.environ["PATH"]}
+            self.assertTrue(test_suites.reads_launcher_options(sys.executable, environment, "--option"))
+            self.assertFalse(test_suites.reads_launcher_options(str(appends), environment, "--option"))
+        self.assertNotIn("GRAAL_PYTHON_ARGS", environment)
+
 
 class LauncherTests(unittest.TestCase):
     def test_runs_runtests_in_its_own_module(self):

@@ -105,7 +105,7 @@ COPY = {
     "suiteGroupColumns": ["App", "Outcome", "Error and example tests", "Tests"],
     "suiteStatuses": {"completed": "Completed", "timeout": "Timed out", "crash": "Crashed",
                       "blocked": "Did not start", "aborted": "Stopped before the end", "interrupted": "Interrupted",
-                      "failure": "Failure", "error": "Error",
+                      "outOfMemory": "Stopped: out of memory", "failure": "Failure", "error": "Error",
                       "unexpectedSuccess": "Unexpected success"},
     "suiteReference": "reference",
     "suiteNotRun": "{count} not run",

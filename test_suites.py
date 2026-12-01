@@ -19,6 +19,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -118,8 +119,9 @@ with open(runtests, encoding="utf-8") as source:
 '''
 # By default, each GraalPy process lets its heap grow to 80% of the machine's memory
 # before collecting. With four workers, GraalPy 24.2 filled the 16 GB of GitHub's
-# runner after 27 minutes and the runner died. GraalPy 24.2 reads this variable in
-# every process, the workers included; GraalPy 25 ignores it and stays within memory.
+# runner after 27 minutes and the runner died. GraalPy 24.2 reads GRAAL_PYTHON_ARGS
+# in every process, the workers included. GraalPy 25 appends it to sys.argv instead,
+# where Django's runner rejects it, so the limit is set only where it is read.
 GRAALPY_HEAP = "--vm.XX:MaximumHeapSizePercent=15"
 NO_GC_THRESHOLD ="This interpreter has no gc.set_threshold, which runtests.py calls: the run replaces it with a no-op."
 # A test can report several outcomes, such as one per failing subtest: the most
@@ -183,16 +185,47 @@ def output_tail(output, lines=30):
     return "\n".join(kept[-lines:])
 
 
-def available_memory():
-    """The memory left on a Linux machine, which tells whether it ran out."""
+def available_megabytes():
+    """The memory left on a Linux machine, or None elsewhere."""
     try:
         with open("/proc/meminfo", encoding="ascii") as meminfo:
             for line in meminfo:
                 if line.startswith("MemAvailable:"):
-                    return f" Memory available then: {int(line.split()[1]) // 1024} MB."
+                    return int(line.split()[1]) // 1024
     except OSError:
         pass
-    return ""
+    return None
+
+
+def available_memory():
+    """The memory left, as a sentence, which tells whether the machine ran out."""
+    available = available_megabytes()
+    return "" if available is None else f" Memory available then: {available} MB."
+
+
+# Below this much free memory, GitHub's runner can stop answering and the job is lost
+# with every outcome: on GraalPy 24.2 the runner died at about 300 MB, even with the
+# heap limit, because much of each process's memory lies outside its Java heap.
+LOW_MEMORY = 1024
+
+
+def watch_memory(process, finished, stopped, interval=2):
+    """Stops the suite when the machine runs low on memory, keeping the outcomes so far."""
+    while not finished.wait(interval):
+        available = available_megabytes()
+        if available is not None and available < LOW_MEMORY:
+            stopped.append(available)
+            os.killpg(process.pid, signal.SIGKILL)
+            return
+
+
+def reads_launcher_options(executable, environment, options):
+    """Whether the interpreter takes GRAAL_PYTHON_ARGS as its own options rather than
+    passing them on to the script in sys.argv."""
+    trial = dict(environment, GRAAL_PYTHON_ARGS=options)
+    probe = subprocess.run([executable, "-c", "import sys; print(sys.argv)"],
+                           capture_output=True, text=True, env=trial, timeout=300)
+    return probe.returncode == 0 and probe.stdout.strip() == "['-c']"
 
 
 def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
@@ -201,9 +234,9 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
     inherited = ("PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR")
     environment = {key: os.environ[key] for key in inherited if key in os.environ}
     environment.update(PYTHONPATH=str(source), CONFORMITY_RESULTS=str(results))
-    if runtime == "graalpy":
+    if runtime == "graalpy" and reads_launcher_options(executable, environment, GRAALPY_HEAP):
         environment["GRAAL_PYTHON_ARGS"] = GRAALPY_HEAP
-    probe =subprocess.run([executable, "-c", "import gc; print(hasattr(gc, 'set_threshold'))"],
+    probe = subprocess.run([executable, "-c", "import gc; print(hasattr(gc, 'set_threshold'))"],
                            capture_output=True, text=True, env=environment, timeout=300)
     note = NO_GC_THRESHOLD if probe.stdout.strip() == "False" else ""
     command = [executable, "conformity_launcher.py", "--settings=conformity_settings", "--parallel=auto",
@@ -222,6 +255,9 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
         os.killpg(process.pid, signal.SIGKILL)
 
     previous = signal.signal(signal.SIGTERM, interrupt)
+    finished, low_memory = threading.Event(), []
+    watcher = threading.Thread(target=watch_memory, args=(process, finished, low_memory), daemon=True)
+    watcher.start()
     try:
         output, _ = process.communicate(timeout=timeout)
         status = "crash" if process.returncode < 0 else "completed"
@@ -231,8 +267,12 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
         status = "timeout"
     finally:
         signal.signal(signal.SIGTERM, previous)
+        finished.set()
+        watcher.join()
     if interrupted:
         status = "interrupted"
+    elif low_memory:
+        status = "outOfMemory"
     duration = round(time.monotonic() - started)
     tests, tracebacks = read_outcomes(results)
     tracebacks = {test: text.replace(str(source), "<django>") for test, text in tracebacks.items()}
@@ -240,6 +280,8 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
     tail = output_tail(output) if status != "completed" else ""
     if status == "interrupted":
         tail += f"\nThe measurement received SIGTERM after {duration // 60} min.{available_memory()}"
+    elif status == "outOfMemory":
+        tail += f"\nThe machine had {low_memory[0]} MB of memory left after {duration // 60} min."
     return {"suite": "django", "project": PROJECT, "version": VERSION, "runtime": runtime, "status": status,
             "duration": duration, "detail": tail, "note": note, "tests": tests, "tracebacks": tracebacks}
 
