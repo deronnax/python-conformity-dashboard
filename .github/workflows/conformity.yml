@@ -33,16 +33,32 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      # The binary depends only on the source archive, the toolchain, the features and the
+      # runner image, so it is built again only when one of them changes.
+      - name: Key the RustPython build
+        id: key
+        run: |
+          sha=$(python3 -c "import references; print(references.RUSTPYTHON_SOURCE.sha256)")
+          echo "value=rustpython-$sha-rust1.99.0-freeze-stdlib-sqlite-$ImageOS" >> "$GITHUB_OUTPUT"
+      - name: Restore the RustPython binary
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rustpython-binary
+          key: ${{ steps.key.outputs.value }}
       - name: Build RustPython
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           python3 fetch.py 3.11 rustpython-source
           cd runtimes/rustpython-source
           rustup toolchain install 1.99.0 --profile minimal
           cargo +1.99.0 build --release --locked --features freeze-stdlib,sqlite --bin rustpython
+          mkdir -p ../../rustpython-binary
+          cp target/release/rustpython ../../rustpython-binary/rustpython
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rustpython
-          path: runtimes/rustpython-source/target/release/rustpython
+          path: rustpython-binary/rustpython
 
   # Django's test suite, one job per interpreter of each Python version. The
   # interpreters of each version are listed in references.py.
