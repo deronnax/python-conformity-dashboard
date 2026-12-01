@@ -286,6 +286,25 @@ class OutputTests(unittest.TestCase):
         self.assertIn("CPython reference 3.13.1", pages[1])
 
 
+class KnownIssueTests(unittest.TestCase):
+    def issue(self, status):
+        data = report()
+        for runtime in data["runtimes"]:
+            if runtime["id"] == "pypy":
+                runtime.update(id="graalpy", name="GraalPy")
+        item = data["packages"]["items"][0]
+        item["project"] = "charset-normalizer"
+        item["outcomes"] = {"cpython": passed(), "graalpy": {"status": status, "detail": ""}}
+        pages, _ = render(data)
+        return pages["en"]
+
+    def test_a_failure_with_a_known_cause_is_explained(self):
+        self.assertIn(COPY["knownIssueGraalpyUnicodedata"], self.issue("functionError"))
+
+    def test_the_note_goes_away_once_the_package_passes(self):
+        self.assertNotIn(COPY["knownIssueGraalpyUnicodedata"], self.issue("passed"))
+
+
 class DeepLinkTests(unittest.TestCase):
     def test_rows_have_stable_anchors_and_permalinks(self):
         pages, _ = render(report())
