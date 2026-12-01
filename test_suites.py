@@ -116,7 +116,12 @@ runtests = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtests.py
 with open(runtests, encoding="utf-8") as source:
     exec(compile(source.read(), runtests, "exec"))
 '''
-NO_GC_THRESHOLD = "This interpreter has no gc.set_threshold, which runtests.py calls: the run replaces it with a no-op."
+# By default, each GraalPy process lets its heap grow to 80% of the machine's memory
+# before collecting. With four workers, GraalPy 24.2 filled the 16 GB of GitHub's
+# runner after 27 minutes and the runner died. GraalPy 24.2 reads this variable in
+# every process, the workers included; GraalPy 25 ignores it and stays within memory.
+GRAALPY_HEAP = "--vm.XX:MaximumHeapSizePercent=15"
+NO_GC_THRESHOLD ="This interpreter has no gc.set_threshold, which runtests.py calls: the run replaces it with a no-op."
 # A test can report several outcomes, such as one per failing subtest: the most
 # severe one is kept.
 SEVERITY = {"error": 4, "failure": 3, "unexpectedSuccess": 2, "passed": 1, "skipped": 0, "expectedFailure": 0}
@@ -196,7 +201,9 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
     inherited = ("PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR")
     environment = {key: os.environ[key] for key in inherited if key in os.environ}
     environment.update(PYTHONPATH=str(source), CONFORMITY_RESULTS=str(results))
-    probe = subprocess.run([executable, "-c", "import gc; print(hasattr(gc, 'set_threshold'))"],
+    if runtime == "graalpy":
+        environment["GRAAL_PYTHON_ARGS"] = GRAALPY_HEAP
+    probe =subprocess.run([executable, "-c", "import gc; print(hasattr(gc, 'set_threshold'))"],
                            capture_output=True, text=True, env=environment, timeout=300)
     note = NO_GC_THRESHOLD if probe.stdout.strip() == "False" else ""
     command = [executable, "conformity_launcher.py", "--settings=conformity_settings", "--parallel=auto",
