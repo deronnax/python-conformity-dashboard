@@ -68,6 +68,22 @@ class SourceLinkTests(unittest.TestCase):
             url = corpus.source_url("test.test_demo.Demo.test_one", lib)
             self.assertTrue(url.endswith("/Lib/test/test_demo/__init__.py#L2"))
 
+    def test_links_follow_base_classes_imported_from_another_test_module(self):
+        with TemporaryDirectory() as lib:
+            Path(lib, "test").mkdir()
+            Path(lib, "test", "tester.py").write_text("class Abstract:\n    pass\n\n"
+                                                      "class Mixin(Abstract):\n    def test_one(self):\n        pass\n",
+                                                      encoding="utf-8")
+            Path(lib, "test", "test_demo.py").write_text("from test.tester import Mixin\nfrom test import tester\n\n"
+                                                         "class ByName(Mixin):\n    pass\n\n"
+                                                         "class ByModule(tester.Abstract, tester.Mixin):\n    pass\n",
+                                                         encoding="utf-8")
+            for cls in ("ByName", "ByModule"):
+                with self.subTest(cls=cls):
+                    url = corpus.source_url(f"test.test_demo.{cls}.test_one", lib)
+                    self.assertTrue(url.endswith("/Lib/test/tester.py#L5"), url)
+            self.assertTrue(corpus.source_url("test.test_demo.ByName.test_missing", lib).endswith("/test_demo.py"))
+
     def test_links_fall_back_to_the_file_without_sources(self):
         self.assertTrue(corpus.source_url("test.test_demo.Child.test_one").endswith("/Lib/test/test_demo.py"))
 
