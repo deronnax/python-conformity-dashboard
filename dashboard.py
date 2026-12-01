@@ -803,6 +803,9 @@ FRENCH_REDIRECT = ('<!doctype html><meta charset="utf-8"><meta http-equiv="refre
 
 
 def generate(report, output, previous_history=(), site=None):
+    if output.resolve() == ASSETS.resolve():
+        # The page template lives there: writing the page would replace it for the next version.
+        raise ValueError(f"{output} holds the page template, write the dashboard elsewhere")
     history = merge(list(previous_history), snapshot(report))
     output.mkdir(parents=True, exist_ok=True)
     template = Template((ASSETS / "index.html").read_text(encoding="utf-8"))

@@ -264,6 +264,28 @@ class BlockerTests(unittest.TestCase):
         self.assertNotIn(COPY["blockersTitle"], pages["en"])
 
 
+class OutputTests(unittest.TestCase):
+    def test_the_template_folder_is_not_an_output(self):
+        from dashboard import ASSETS, generate
+        with self.assertRaises(ValueError):
+            generate(report(), ASSETS)
+
+    def test_each_version_is_rendered_from_the_same_template(self):
+        import tempfile
+        from pathlib import Path
+        from references import site_layout, REFERENCES
+        with tempfile.TemporaryDirectory() as folder:
+            pages = []
+            for version in ("3.11", "3.13"):
+                data = report()
+                data["reference"] = f"{version}.1"
+                output = Path(folder) / version
+                generate(data, output, site=site_layout(REFERENCES[version]))
+                pages.append((output / "index.html").read_text(encoding="utf-8"))
+        self.assertIn("CPython reference 3.11.1", pages[0])
+        self.assertIn("CPython reference 3.13.1", pages[1])
+
+
 class DeepLinkTests(unittest.TestCase):
     def test_rows_have_stable_anchors_and_permalinks(self):
         pages, _ = render(report())

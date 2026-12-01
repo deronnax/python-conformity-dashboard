@@ -170,18 +170,19 @@ jobs:
           path: parts/
 
       # The default version, 3.11, is the site root; the others are served from a
-      # folder. A measurement adds the test suites to each version's results.
+      # folder. The site is built in out/: site/ holds the page template, which
+      # dashboard.py reads for every version. A measurement adds the test suites to each version's results.
       - name: Put each version in its folder
         run: |
           for part in parts/dashboard-*; do
             version=${part#parts/dashboard-}
-            folder=site/$version
-            if [ $version = 3.11 ]; then folder=site; fi
+            folder=out/$version
+            if [ $version = 3.11 ]; then folder=out; fi
             if $MEASURE; then
               python3 -B dashboard.py $part/results.json --history $part/history.json --version $version \
                 --suites parts --output $folder
             else
-              mv $part $folder  # 3.11 comes first and creates site/
+              mv $part $folder  # 3.11 comes first and creates out/
             fi
           done
 
@@ -189,8 +190,8 @@ jobs:
       - name: Redirect the former addresses
         run: |
           redirect() {  # folder, target
-            mkdir -p "site/$1"
-            echo "<!doctype html><meta http-equiv=refresh content=\"0; url=$2\"><script>location.replace('$2' + location.search + location.hash)</script>" > "site/$1/index.html"
+            mkdir -p "out/$1"
+            echo "<!doctype html><meta http-equiv=refresh content=\"0; url=$2\"><script>location.replace('$2' + location.search + location.hash)</script>" > "out/$1/index.html"
           }
           redirect 3.11 ../
           redirect 3.11/fr ../../
@@ -198,12 +199,12 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dashboard-conformity
-          path: site/
+          path: out/
 
       - if: github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: site/
+          path: out/
 
   publish:
     needs: assemble
