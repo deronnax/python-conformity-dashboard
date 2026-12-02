@@ -37,6 +37,21 @@ class UpstreamTests(unittest.TestCase):
         self.assertEqual(outcomes["pypy"]["status"], "unverified")
         self.assertEqual(outcomes["graalpy"]["status"], "unverified")
 
+    def test_each_test_runs_in_a_directory_of_its_own(self):
+        directories = []
+
+        def invoke(executable, script, tests, method, cwd):
+            directories.append(Path(cwd))
+            self.assertTrue(Path(cwd).is_dir())
+            return reply("passed")
+        with tempfile.TemporaryDirectory() as root, \
+                mock.patch.object(measure, "UPSTREAM", {"json": ("test.test_json.Demo.test_one", "test.test_json.Demo.test_two")}), \
+                mock.patch.object(measure, "invoke", invoke):
+            measure.upstream_results({"cpython": "cpython", "pypy": "pypy"}, Path("tests-root/test"), root)
+            self.assertEqual(len(set(directories)), 4)
+            self.assertTrue(all(directory.parent == Path(root) for directory in directories))
+            self.assertEqual(list(Path(root).iterdir()), [])
+
     def test_works_without_graalpy(self):
         executables = {"cpython": "cpython", "pypy": "pypy"}
         outcomes = self.run_upstream({"cpython": reply("passed"), "pypy": reply("different", "x")}, executables)

@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from textwrap import dedent, indent
@@ -347,34 +349,55 @@ def version_gap(outcome, runtime, language, reference, reference_python, cwd):
             f"defines in Python code. {name} ships the standard library of Python {language}, which lacks it.")
 
 
+def upstream_outcome(executable, tests, method, cwd):
+    """Run one CPython test in a directory of its own: the tests write their temporary files,
+    named after test.support.os_helper.TESTFN, in the current directory."""
+    directory = tempfile.mkdtemp(prefix="upstream-", dir=cwd)
+    try:
+        observation = invoke(executable, str(ROOT / "upstream.py"), str(tests.parent.absolute()), method,
+                             cwd=directory)
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+    try:
+        return observation if isinstance(observation, dict) else json.loads(observation)
+    except ValueError:
+        return result("blocked", observation)
+
+
 def upstream_results(executables, tests, cwd, reference=REFERENCES[DEFAULT], languages=None):
-    """Run the selected CPython test methods on the interpreters that target the same Python version.
+    """Run the selected CPython test methods on the interpreters that target the same Python version,
+    one process per test and interpreter, as many at a time as the machine has cores.
     languages maps each interpreter to the Python version it implements."""
     languages = languages or {}
     runtimes = [runtime for runtime in UPSTREAM_RUNTIMES if runtime in executables]
+    selected = [(module, method) for module, methods in UPSTREAM.items() for method in methods]
+    with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
+        jobs = {(method, runtime): pool.submit(upstream_outcome, executables[runtime], tests, method, cwd)
+                for _, method in selected for runtime in runtimes}
     rows = []
-    for module, methods in UPSTREAM.items():
-        for method in methods:
-            outcomes = {}
-            for runtime in runtimes:
-                observation = invoke(executables[runtime], str(ROOT / "upstream.py"),
-                                     str(tests.parent), method, cwd=cwd)
-                try:
-                    outcomes[runtime] = observation if isinstance(observation, dict) else json.loads(observation)
-                except ValueError:
-                    outcomes[runtime] = result("blocked", observation)
+    for module, method in selected:
+        outcomes = {runtime: jobs[(method, runtime)].result() for runtime in runtimes}
+        for runtime in runtimes[1:]:
+            note = version_gap(outcomes[runtime], runtime, languages.get(runtime), reference,
+                               executables["cpython"], cwd)
+            if note:
+                outcomes[runtime] = result("versionGap", f"{note}\n\n{outcomes[runtime]['detail']}")
+        if outcomes["cpython"]["status"] != "passed":
             for runtime in runtimes[1:]:
-                note = version_gap(outcomes[runtime], runtime, languages.get(runtime), reference,
-                                   executables["cpython"], cwd)
-                if note:
-                    outcomes[runtime] = result("versionGap", f"{note}\n\n{outcomes[runtime]['detail']}")
-            if outcomes["cpython"]["status"] != "passed":
-                for runtime in runtimes[1:]:
-                    observed = outcomes[runtime]
-                    outcomes[runtime] = result("unverified", f"Observed status: {observed['status']}\n{observed['detail']}")
-            rows.append({"id": method, "module": module, "title": method.split(".")[-1],
-                         "source": source_url(method, tests.parent, reference), "sourceTest": method, "outcomes": outcomes})
+                observed = outcomes[runtime]
+                outcomes[runtime] = result("unverified", f"Observed status: {observed['status']}\n{observed['detail']}")
+        rows.append({"id": method, "module": module, "title": method.split(".")[-1],
+                     "source": source_url(method, tests.parent, reference), "sourceTest": method, "outcomes": outcomes})
     return rows
+
+
+def timed(phase, function, *args):
+    """Call function, writing how long it took to the log: the step summary only gets the totals."""
+    start = time.monotonic()
+    try:
+        return function(*args)
+    finally:
+        print(f"{phase}: {time.monotonic() - start:.0f} s", file=sys.stderr, flush=True)
 
 
 def main():
@@ -417,9 +440,9 @@ def main():
         with tempfile.TemporaryDirectory(prefix="python-conformity-") as temp:
             directory = Path(temp)
             runtimes = [identify(path, runtime, directory, reference) for runtime, path in executables.items()]
-            for runtime, threads in thread_results(executables, directory).items():
+            for runtime, threads in timed("threads", thread_results, executables, directory).items():
                 next(item for item in runtimes if item["id"] == runtime)["threads"] = threads
-            benchmarks = benchmark_results(executables, directory) if args.benchmarks else []
+            benchmarks = timed("benchmarks", benchmark_results, executables, directory) if args.benchmarks else []
             tests = extract_tests(args.source, directory, reference)
             report = {
                 "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -427,13 +450,15 @@ def main():
                 "reference": reference.cpython,
                 "notes": list(reference.notes),
                 "runtimes": runtimes,
-                "common": comparisons(executables, directory, tests.parent, reference),
-                "upstream": upstream_results(executables, tests, directory, reference,
-                                             {item["id"]: item["language"] for item in runtimes}),
+                "common": timed("common", comparisons, executables, directory, tests.parent, reference),
+                "upstream": timed("upstream", upstream_results, executables, tests, directory, reference,
+                                  {item["id"]: item["language"] for item in runtimes}),
                 "benchmarks": benchmarks,
-                "applications": application_results(executables, directory, invoke, reference.numpy) if args.applications else [],
-                "packages": package_results({runtime: path for runtime, path in executables.items() if runtime not in NOT_IN_PACKAGES},
-                                              directory, reference.ranking, PURE_PYTHON_ONLY) if args.packages else None,
+                "applications": timed("applications", application_results, executables, directory, invoke,
+                                       reference.numpy) if args.applications else [],
+                "packages": timed("packages", package_results,
+                                  {runtime: path for runtime, path in executables.items() if runtime not in NOT_IN_PACKAGES},
+                                  directory, reference.ranking, PURE_PYTHON_ONLY) if args.packages else None,
             }
             previous = [entry for path in args.history for entry in load_history(path)
                         if not language_mismatch(entry.get("reference", ""), reference.cpython)]
