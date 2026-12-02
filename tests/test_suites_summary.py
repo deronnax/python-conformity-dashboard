@@ -11,6 +11,14 @@ def raw(runtime, tests, tracebacks=None, status="completed"):
             "duration": 90, "detail": "", "note": "", "tests": tests, "tracebacks": tracebacks or {}}
 
 
+def quick_watch(process, results, finished, stalled, limit):
+    """watch_progress with a limit of 2 s, checked often."""
+    return WATCH_PROGRESS(process, results, finished, stalled, limit=2, interval=0.2)
+
+
+WATCH_PROGRESS = test_suites.watch_progress
+
+
 class OutcomeTests(unittest.TestCase):
     def test_the_most_severe_outcome_of_a_test_is_kept(self):
         with TemporaryDirectory() as directory:
@@ -97,6 +105,57 @@ class OutcomeTests(unittest.TestCase):
         self.assertIn("first test done", raw["detail"])
         self.assertIn("had 300 MB of memory left after 0 min", raw["detail"])
         self.assertLess(raw["duration"], 30)
+
+
+    def test_a_suite_without_progress_is_stopped_and_keeps_its_outcomes(self):
+        import sys
+        from unittest import mock
+
+        # The main process stops on an error without exiting, as GraalPy 25.6's did.
+        def prepare(directory):
+            tests = directory / "django" / "tests"
+            tests.mkdir(parents=True)
+            (tests / "conformity_launcher.py").write_text(
+                "import json, os, time\n"
+                "with open(os.environ['CONFORMITY_RESULTS'], 'a') as record:\n"
+                "    record.write(json.dumps({'id': 'a.T.one', 'status': 'passed'}) + '\\n')\n"
+                "print('java.lang.ClassCastException: PNone cannot be cast', flush=True)\n"
+                "print('\\tat com.oracle.Frame.call(Frame.java:1)', flush=True)\n"
+                "print('\\tSuppressed: Attached Guest Language Frames (23)', flush=True)\n"
+                "time.sleep(60)\n", encoding="utf-8")
+            return directory / "django"
+
+        with TemporaryDirectory() as directory, mock.patch.object(test_suites, "prepare_source", prepare), \
+                mock.patch.object(test_suites, "watch_progress", quick_watch):
+            raw = test_suites.run("graalpy", sys.executable, Path(directory), timeout=50)
+        self.assertEqual(raw["status"], "stalled")
+        self.assertEqual(raw["tests"], {"a.T.one": "passed"})
+        self.assertLess(raw["duration"], 30)
+        detail = raw["detail"].splitlines()
+        self.assertEqual(detail[-2], "java.lang.ClassCastException: PNone cannot be cast")
+        self.assertEqual(detail[-1], "No test finished during 0 min: the suite was stopped after 0 min.")
+
+    def test_a_suite_that_keeps_finishing_tests_is_not_stopped(self):
+        import sys
+        from unittest import mock
+
+        def prepare(directory):
+            tests = directory / "django" / "tests"
+            tests.mkdir(parents=True)
+            (tests / "conformity_launcher.py").write_text(
+                "import json, os, time\n"
+                "for number in range(6):\n"
+                "    with open(os.environ['CONFORMITY_RESULTS'], 'a') as record:\n"
+                "        record.write(json.dumps({'id': f'a.T.test{number}', 'status': 'passed'}) + '\\n')\n"
+                "    time.sleep(1)\n"
+                "print('Ran 6 tests in 6.0s')\n", encoding="utf-8")
+            return directory / "django"
+
+        with TemporaryDirectory() as directory, mock.patch.object(test_suites, "prepare_source", prepare), \
+                mock.patch.object(test_suites, "watch_progress", quick_watch):
+            raw = test_suites.run("graalpy", sys.executable, Path(directory), timeout=50)
+        self.assertEqual(raw["status"], "completed")
+        self.assertEqual(len(raw["tests"]), 6)
 
 
 class LauncherOptionTests(unittest.TestCase):
