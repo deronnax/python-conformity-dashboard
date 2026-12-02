@@ -90,6 +90,7 @@ COPY = {
         "packages": "Top 50 packages imported",
         "applications": "Application scenarios passed",
         "common": "Shared cases passed",
+        "upstream": "CPython tests passed",
         "threads": "Thread speedup (4 CPU-bound threads)",
         "performance": "Speed relative to CPython (geometric mean)"
     },

@@ -482,6 +482,16 @@ class HistoryPageTests(unittest.TestCase):
         self.assertNotIn(COPY["historySelectionChange"], chart)
         self.assertEqual(chart.count("<polyline"), 2)
 
+    def test_the_cpython_tests_have_a_chart_that_breaks_when_the_selection_grows(self):
+        rows = report()["upstream"]
+        more = rows + [{**rows[0], "id": "test.test_json.Test.test_other"}]
+        pages, _ = render(report(upstream=more), self.previous("2026-11-11T05:00:00+00:00", "2026-11-18T05:00:00+00:00"))
+        page = pages["en"]
+        start = page.index("CPython tests passed</figcaption>")
+        chart = page[start:page.index("</figure>", start)]
+        self.assertEqual(chart.count('class="selection-change"'), 1)
+        self.assertIn("2 / 2", chart)
+
     def test_the_published_history_contains_every_run_once(self):
         first = published_history(report(generatedAt="2026-11-11T05:00:00+00:00"))
         again = published_history(report(), first)

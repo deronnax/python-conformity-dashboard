@@ -780,7 +780,7 @@ def render_chart(entries, chart, copy):
 
 def render_history(entries, copy):
     charts = "".join(render_chart(entries, chart, copy)
-                     for chart in ("packages", "applications", "common", "performance", "threads"))
+                     for chart in ("packages", "applications", "common", "upstream", "performance", "threads"))
     first = f'<p class="description">{escape(copy["historyFirst"])}</p>' if len(entries) < 2 else ""
     return f"""<section id="{VIEWS["history"]}" data-dashboard-panel>
         <h2>{escape(copy["historyTab"])}</h2>
