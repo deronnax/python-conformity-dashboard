@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -390,6 +391,15 @@ def upstream_results(executables, tests, cwd, reference=REFERENCES[DEFAULT], lan
     return rows
 
 
+def timed(phase, function, *args):
+    """Call function, writing how long it took to the log: the step summary only gets the totals."""
+    start = time.monotonic()
+    try:
+        return function(*args)
+    finally:
+        print(f"{phase}: {time.monotonic() - start:.0f} s", file=sys.stderr, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", choices=REFERENCES, default=DEFAULT,
@@ -430,9 +440,9 @@ def main():
         with tempfile.TemporaryDirectory(prefix="python-conformity-") as temp:
             directory = Path(temp)
             runtimes = [identify(path, runtime, directory, reference) for runtime, path in executables.items()]
-            for runtime, threads in thread_results(executables, directory).items():
+            for runtime, threads in timed("threads", thread_results, executables, directory).items():
                 next(item for item in runtimes if item["id"] == runtime)["threads"] = threads
-            benchmarks = benchmark_results(executables, directory) if args.benchmarks else []
+            benchmarks = timed("benchmarks", benchmark_results, executables, directory) if args.benchmarks else []
             tests = extract_tests(args.source, directory, reference)
             report = {
                 "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -440,13 +450,15 @@ def main():
                 "reference": reference.cpython,
                 "notes": list(reference.notes),
                 "runtimes": runtimes,
-                "common": comparisons(executables, directory, tests.parent, reference),
-                "upstream": upstream_results(executables, tests, directory, reference,
-                                             {item["id"]: item["language"] for item in runtimes}),
+                "common": timed("common", comparisons, executables, directory, tests.parent, reference),
+                "upstream": timed("upstream", upstream_results, executables, tests, directory, reference,
+                                  {item["id"]: item["language"] for item in runtimes}),
                 "benchmarks": benchmarks,
-                "applications": application_results(executables, directory, invoke, reference.numpy) if args.applications else [],
-                "packages": package_results({runtime: path for runtime, path in executables.items() if runtime not in NOT_IN_PACKAGES},
-                                              directory, reference.ranking, PURE_PYTHON_ONLY) if args.packages else None,
+                "applications": timed("applications", application_results, executables, directory, invoke,
+                                       reference.numpy) if args.applications else [],
+                "packages": timed("packages", package_results,
+                                  {runtime: path for runtime, path in executables.items() if runtime not in NOT_IN_PACKAGES},
+                                  directory, reference.ranking, PURE_PYTHON_ONLY) if args.packages else None,
             }
             previous = [entry for path in args.history for entry in load_history(path)
                         if not language_mismatch(entry.get("reference", ""), reference.cpython)]
