@@ -7,6 +7,7 @@ from unittest import mock
 
 import measure
 import upstream
+from references import REFERENCES
 
 
 def reply(status, detail=""):
@@ -41,6 +42,61 @@ class UpstreamTests(unittest.TestCase):
         outcomes = self.run_upstream({"cpython": reply("passed"), "pypy": reply("different", "x")}, executables)
         self.assertEqual(outcomes["pypy"]["status"], "different")
         self.assertNotIn("graalpy", outcomes)
+
+
+class VersionGapTests(unittest.TestCase):
+    MISSING = ("Traceback (most recent call last):\n"
+               "ImportError: cannot import name 'ALLOW_MISSING' from 'posixpath' (/graalpy/lib/posixpath.py)")
+
+    def gap(self, detail, language, defined="True", status="blocked"):
+        checks = []
+
+        def invoke(executable, flag, code, cwd):
+            checks.append(code)
+            return defined
+        with mock.patch.object(measure, "invoke", invoke):
+            note = measure.version_gap({"status": status, "detail": detail}, "graalpy", language,
+                                       REFERENCES["3.11"], "cpython", ".")
+        return note, checks
+
+    def test_a_name_missing_from_an_older_python_module_is_a_version_gap(self):
+        note, checks = self.gap(self.MISSING, "3.11.7")
+        self.assertIn("posixpath.ALLOW_MISSING", note)
+        self.assertIn("3.11.7", note)
+        self.assertIn("import posixpath as module", checks[0])
+
+    def test_a_missing_attribute_of_a_module_is_checked_too(self):
+        note, _ = self.gap("AttributeError: module 'configparser' has no attribute 'LegacyInterpolation'. "
+                           "Did you mean: 'BasicInterpolation'?", "3.11.7")
+        self.assertIn("configparser.LegacyInterpolation", note)
+
+    def test_a_name_the_reference_defines_in_native_code_stays_blocked(self):
+        note, checks = self.gap(self.MISSING, "3.11.7", defined="False")
+        self.assertIsNone(note)
+        self.assertEqual(len(checks), 1)
+
+    def test_the_same_release_or_another_cause_stays_blocked(self):
+        self.assertEqual(self.gap(self.MISSING, "3.11.17"), (None, []))
+        self.assertEqual(self.gap("OSError: no space left", "3.11.7"), (None, []))
+        self.assertEqual(self.gap("ImportError: cannot import name 'x' from 'test.support'", "3.11.7"), (None, []))
+        self.assertEqual(self.gap(self.MISSING, "3.11.7", status="error"), (None, []))
+
+    def test_another_minor_version_explains_any_load_failure(self):
+        note, checks = self.gap("NameError: name '__annotations__' is not defined", "3.14.0a0")
+        self.assertIn("implements Python 3.14.0a0", note)
+        self.assertEqual(checks, [])
+
+    def test_the_results_carry_the_explanation_and_the_traceback(self):
+        def invoke(executable, *args, cwd):
+            if args[0] == "-c":
+                return "True"
+            return reply("passed") if executable == "cpython" else reply("blocked", self.MISSING)
+        with mock.patch.object(measure, "UPSTREAM", {"json": ("test.test_json.Demo.test_one",)}), \
+                mock.patch.object(measure, "invoke", invoke):
+            outcomes = measure.upstream_results({"cpython": "cpython", "graalpy": "graalpy"}, Path("tests-root/test"),
+                                                ".", REFERENCES["3.11"], {"graalpy": "3.11.7"})[0]["outcomes"]
+        self.assertEqual(outcomes["graalpy"]["status"], "versionGap")
+        self.assertTrue(outcomes["graalpy"]["detail"].endswith(self.MISSING))
 
 
 class HarnessGuardTests(unittest.TestCase):

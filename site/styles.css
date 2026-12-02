@@ -103,7 +103,8 @@ code, pre { font-family: ui-monospace, Menlo, Consolas, monospace; }
 .blockers summary { font-weight: 650; }
 .status.otherAbi, .status.otherPython { background: #e2ecf8; color: #1d4874; }
 /* Measurement problems say nothing about conformity, so they look provisional. */
-.status.blocked, .status.timeout, .status.installTimeout, .status.installerUnavailable, .status.unverified {
+.status.blocked, .status.versionGap, .status.timeout, .status.installTimeout, .status.installerUnavailable,
+.status.unverified {
   background: #f2ecf7; color: #573a72; outline: 1px dashed #9f86b8; outline-offset: -1px;
 }
 .empty { color: var(--muted); padding: 1rem; }
