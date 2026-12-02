@@ -45,7 +45,7 @@ The tests in `tests/test_performance.py` check the kernels against published val
 
 ## History
 
-Each run adds a compact snapshot (counts per status, interpreter and view, relative speed) to `history.json`. GitHub Pages replaces the whole site on every deployment, so the workflow downloads the published `history.json` of each version, adds its snapshot and publishes it again. `--history path/to/history.json` does the same locally; it can be repeated, and only snapshots measured against the same Python version are kept. A missing or unreadable file starts a new history. The **History** tab draws one line per interpreter, with a table view of the same values.
+Each run adds a compact snapshot (counts per status, interpreter and view, relative speed) to `history.json`. GitHub Pages replaces the whole site on every deployment, so the workflow downloads the published `history.json` of each version, adds its snapshot and publishes it again. `--history path/to/history.json` does the same locally; it can be repeated, and only snapshots measured against the same Python version are kept. A missing or unreadable file starts a new history. The **History** tab draws one line per interpreter, with a table view of the same values. Each snapshot also keeps a fingerprint of the cases each view ran; where the set changes, such as when shared cases are added, the lines break at a dashed marker instead of joining counts that are not comparable.
 
 ## GitHub Actions
 

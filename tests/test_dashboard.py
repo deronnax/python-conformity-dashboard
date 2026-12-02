@@ -454,6 +454,34 @@ class HistoryPageTests(unittest.TestCase):
             self.assertIn(f"<th scope=\"row\">{day}</th>", pages["en"])
         self.assertIn(COPY["historyTable"], pages["en"])
 
+    def common_chart(self, page):
+        start = page.index("Shared cases passed</figcaption>")
+        return page[start:page.index("</figure>", start)]
+
+    def test_a_line_breaks_where_the_set_of_cases_changes(self):
+        case = report()["common"][0]
+        other = {**case, "id": "another-case"}
+        # A snapshot written before fingerprints existed only knows the size of the set.
+        legacy = snapshot(report(generatedAt="2026-11-04T05:00:00+00:00"))
+        del legacy["suites"]["common"]["cases"]
+        same = snapshot(report(generatedAt="2026-11-11T05:00:00+00:00"))
+        renamed = snapshot(report(generatedAt="2026-11-18T05:00:00+00:00", common=[other]))
+        pages, _ = render(report(common=[case, other]), [legacy, same, renamed])
+        chart = self.common_chart(pages["en"])
+        # Only 2026-11-04 and 11-11 join, once per interpreter: the renamed case and the added
+        # case each start a segment of a single point.
+        self.assertEqual(chart.count('class="selection-change"'), 2)
+        self.assertEqual(chart.count("<polyline"), 2)
+        self.assertEqual(chart.count('<circle class="marker'), 8)
+        self.assertIn(COPY["historySelectionChange"], chart)
+
+    def test_an_unchanged_set_keeps_its_lines_whole(self):
+        pages, _ = render(report(), self.previous("2026-11-11T05:00:00+00:00", "2026-11-18T05:00:00+00:00"))
+        chart = self.common_chart(pages["en"])
+        self.assertNotIn("selection-change", chart)
+        self.assertNotIn(COPY["historySelectionChange"], chart)
+        self.assertEqual(chart.count("<polyline"), 2)
+
     def test_the_published_history_contains_every_run_once(self):
         first = published_history(report(generatedAt="2026-11-11T05:00:00+00:00"))
         again = published_history(report(), first)
@@ -468,6 +496,12 @@ class HistoryModuleTests(unittest.TestCase):
         self.assertEqual(entry["suites"]["packages"]["runtimes"]["pypy"], {"otherAbi": 1})
         self.assertEqual(entry["suites"]["common"]["runtimes"]["cpython"], {"passed": 1})
         self.assertEqual(entry["runtimes"]["cpython"]["speedup"], 0.98)
+        # The fingerprint depends on the set of cases, not on their order or outcomes.
+        rows = report()["upstream"] + [{"id": "test.test_json.Test.test_other", "outcomes": {}}]
+        self.assertEqual(snapshot(report(upstream=rows))["suites"]["upstream"]["cases"],
+                         snapshot(report(upstream=rows[::-1]))["suites"]["upstream"]["cases"])
+        self.assertNotEqual(entry["suites"]["upstream"]["cases"],
+                            snapshot(report(upstream=rows))["suites"]["upstream"]["cases"])
         self.assertIsNone(entry["runtimes"]["pypy"]["speedup"])
 
     def test_merge_replaces_a_rerun_and_stays_sorted(self):

@@ -674,6 +674,21 @@ def history_series(entries, chart):
     return series, top
 
 
+def selection_changes(entries, chart):
+    """Runs from which a suite chart counts another set of cases. Older snapshots have no
+    fingerprint of the set, only its size."""
+    changes, previous = set(), None
+    for entry in entries:
+        suite = entry["suites"].get(chart)
+        if not suite:
+            continue
+        cases = suite.get("cases"), (previous or {}).get("cases")
+        if previous and (suite["total"] != previous["total"] or (None not in cases and cases[0] != cases[1])):
+            changes.add(entry["generatedAt"])
+        previous = suite
+    return changes
+
+
 def chart_scale(series, top, chart):
     """Return the tick list and the function that maps a value to a height fraction (0 bottom, 1 top)."""
     if chart == "performance":
@@ -715,11 +730,20 @@ def render_chart(entries, chart, copy):
         anchor = "middle" if 0 < moments.index(moment) < len(moments) - 1 or len(moments) == 1 else (
             "start" if moment == moments[0] else "end")
         parts.append(f'<text class="axis" x="{x(moment):.1f}" y="{height - 10}" text-anchor="{anchor}">{escape(moment[:10])}</text>')
+    changes = selection_changes(entries, chart)
+    parts.extend(f'<line class="selection-change" x1="{x(moment):.1f}" x2="{x(moment):.1f}" y1="{upper}" '
+                 f'y2="{height - lower}"/>' for moment in sorted(changes))
     for key, (name, points) in series.items():
         token = css_token(key)
-        if len(points) > 1:
-            path = " ".join(f"{x(moment):.1f},{y(value):.1f}" for moment, value, _ in points)
-            parts.append(f'<polyline class="line series-{token}" points="{path}"/>')
+        segments = [[]]
+        for point in points:
+            if point[0] in changes and segments[-1]:
+                segments.append([])
+            segments[-1].append(point)
+        for segment in segments:
+            if len(segment) > 1:
+                path = " ".join(f"{x(moment):.1f},{y(value):.1f}" for moment, value, _ in segment)
+                parts.append(f'<polyline class="line series-{token}" points="{path}"/>')
         parts.extend(f'<circle class="marker series-{token}" cx="{x(moment):.1f}" cy="{y(value):.1f}" r="4"/>'
                      for moment, value, _ in points)
     band = max(24, (width - left - right) / max(len(moments), 1))
@@ -732,6 +756,7 @@ def render_chart(entries, chart, copy):
             f'height="{height - upper - lower}" data-x="{x(moment):.1f}" data-date="{escape(moment[:10])}" '
             f'data-readout="{escape(json.dumps(readout, ensure_ascii=False))}"/>')
     title = copy["historyCharts"][chart]
+    note = f'\n          <p class="chart-note">{escape(copy["historySelectionChange"])}</p>' if changes else ""
     legend = "".join(f'<li><span class="key series-{css_token(key)}"></span>{escape(name)}</li>'
                      for key, (name, _) in series.items())
     columns = "".join(f'<th scope="col">{escape(name)}</th>' for name, _ in series.values())
@@ -745,7 +770,7 @@ def render_chart(entries, chart, copy):
           <figcaption>{escape(title)}</figcaption>
           <ul class="legend">{legend}</ul>
           <svg viewBox="0 0 {width} {height}" role="img" aria-label="{escape(title)}">{"".join(parts)}</svg>
-          <div class="tooltip" role="status" hidden></div>
+          <div class="tooltip" role="status" hidden></div>{note}
           <details class="chart-table"><summary>{escape(copy["historyTable"])}</summary>
             <div class="table-scroll"><table><thead><tr><th scope="col">{escape(copy["historyDate"])}</th>{columns}</tr></thead>
             <tbody>{"".join(body)}</tbody></table></div>

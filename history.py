@@ -5,6 +5,7 @@ downloads the published history.json, adds the new snapshot and publishes it
 again. A run only ever appends: the file is never rebuilt from other sources.
 """
 
+import hashlib
 import json
 from collections import Counter
 from pathlib import Path
@@ -23,6 +24,12 @@ def rows(report, suite):
     return report.get(suite) or []
 
 
+def fingerprint(listing):
+    """Identify the set of cases a suite ran: the charts never join runs of different sets."""
+    names = sorted(str(row.get("id") or row.get("project")) for row in listing)
+    return hashlib.sha256("\n".join(names).encode()).hexdigest()[:12]
+
+
 def snapshot(report):
     """Summarize a report as status counts per suite and runtime, plus thread scaling."""
     suites = {}
@@ -35,7 +42,7 @@ def snapshot(report):
             outcomes = [row["outcomes"][runtime["id"]]["status"] for row in listing if runtime["id"] in row["outcomes"]]
             if outcomes:
                 counts[runtime["id"]] = dict(sorted(Counter(outcomes).items()))
-        suites[suite] = {"total": len(listing), "runtimes": counts}
+        suites[suite] = {"total": len(listing), "cases": fingerprint(listing), "runtimes": counts}
     speeds = geometric_means(report.get("benchmarks") or [], [runtime["id"] for runtime in report["runtimes"]])
     runtimes = {}
     for runtime in report["runtimes"]:
