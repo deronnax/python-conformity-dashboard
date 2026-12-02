@@ -139,6 +139,8 @@ code, pre { font-family: ui-monospace, Menlo, Consolas, monospace; }
 .chart .axis { fill: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
 .chart .line { fill: none; stroke: var(--series, #6a4ce2); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .marker { fill: var(--series, #6a4ce2); stroke: var(--paper); stroke-width: 2; }
+.chart .selection-change { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.chart-note { margin-top: .3rem; font-size: .85rem; color: var(--muted); }
 .chart .crosshair { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
 .chart .hit { fill: transparent; }
 .chart .hit:focus-visible { outline: none; fill: rgba(20, 91, 85, .08); }
