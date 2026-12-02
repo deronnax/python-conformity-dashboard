@@ -179,9 +179,10 @@ def final_status(status, tests, output):
 
 
 def output_tail(output, lines=30):
-    """The end of a run's output, without the frames of Java stack traces: GraalPy prints
-    hundreds of them under an internal error, which would push its message out."""
-    kept = [line for line in output.strip().splitlines() if not line.startswith("\tat ")]
+    """The end of a run's output, without the tab-indented lines of Java stack traces:
+    GraalPy prints hundreds of frames under an internal error, which would push its
+    message out, then a "Suppressed" line that would take its place as the last one."""
+    kept = [line for line in output.strip().splitlines() if not line.startswith("\t")]
     return "\n".join(kept[-lines:])
 
 
@@ -219,6 +220,26 @@ def watch_memory(process, finished, stopped, interval=2):
             return
 
 
+# Django's parallel runner sends the outcomes back as each test class finishes: in a
+# run of the whole suite on CPython 3.13, two outcomes were never more than 8 s apart.
+# GraalPy 25.6's main process stopped on an internal error without exiting, so no
+# outcome came again and the suite waited for its 70 min timeout.
+STALL = 10 * 60
+
+
+def watch_progress(process, results, finished, stalled, limit=STALL, interval=5):
+    """Stops the suite when no outcome has arrived for limit seconds, keeping the outcomes so far."""
+    size, changed = None, time.monotonic()
+    while not finished.wait(interval):
+        current = results.stat().st_size if results.exists() else 0
+        if current != size:
+            size, changed = current, time.monotonic()
+        elif time.monotonic() - changed > limit:
+            stalled.append(limit)
+            os.killpg(process.pid, signal.SIGKILL)
+            return
+
+
 def reads_launcher_options(executable, environment, options):
     """Whether the interpreter takes GRAAL_PYTHON_ARGS as its own options rather than
     passing them on to the script in sys.argv."""
@@ -228,7 +249,7 @@ def reads_launcher_options(executable, environment, options):
     return probe.returncode == 0 and probe.stdout.strip() == "['-c']"
 
 
-def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
+def run(runtime, executable, directory, labels=(), timeout=TIMEOUT, stall=STALL):
     source = prepare_source(directory)
     results = directory / "results.jsonl"
     inherited = ("PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR")
@@ -255,9 +276,12 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
         os.killpg(process.pid, signal.SIGKILL)
 
     previous = signal.signal(signal.SIGTERM, interrupt)
-    finished, low_memory = threading.Event(), []
-    watcher = threading.Thread(target=watch_memory, args=(process, finished, low_memory), daemon=True)
-    watcher.start()
+    finished, low_memory, stalled = threading.Event(), [], []
+    watchers = [threading.Thread(target=watch_memory, args=(process, finished, low_memory), daemon=True),
+                threading.Thread(target=watch_progress, args=(process, results, finished, stalled, stall),
+                                 daemon=True)]
+    for watcher in watchers:
+        watcher.start()
     try:
         output, _ = process.communicate(timeout=timeout)
         status = "crash" if process.returncode < 0 else "completed"
@@ -268,11 +292,14 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
     finally:
         signal.signal(signal.SIGTERM, previous)
         finished.set()
-        watcher.join()
+        for watcher in watchers:
+            watcher.join()
     if interrupted:
         status = "interrupted"
     elif low_memory:
         status = "outOfMemory"
+    elif stalled:
+        status = "stalled"
     duration = round(time.monotonic() - started)
     tests, tracebacks = read_outcomes(results)
     tracebacks = {test: text.replace(str(source), "<django>") for test, text in tracebacks.items()}
@@ -282,6 +309,8 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT):
         tail += f"\nThe measurement received SIGTERM after {duration // 60} min.{available_memory()}"
     elif status == "outOfMemory":
         tail += f"\nThe machine had {low_memory[0]} MB of memory left after {duration // 60} min."
+    elif status == "stalled":
+        tail += f"\nNo test finished during {stalled[0] // 60} min: the suite was stopped after {duration // 60} min."
     return {"suite": "django", "project": PROJECT, "version": VERSION, "runtime": runtime, "status": status,
             "duration": duration, "detail": tail, "note": note, "tests": tests, "tracebacks": tracebacks}
 
