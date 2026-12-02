@@ -51,9 +51,21 @@ Each run adds a compact snapshot (counts per status, interpreter and view, relat
 
 The **Python Conformity** workflow runs on Linux x86-64. It measures every Monday and when run by hand, which also measures a branch before it is merged: `gh workflow run conformity.yml --ref <branch>`. A push to `main` or a pull request does not measure: it runs the unit tests and regenerates the pages from the published `results.json` and `history.json`, so a change to the page goes live in a few minutes. A change that needs new data, such as a new interpreter or a new measurement, shows up at the next measurement; run the workflow by hand after merging it. A measurement takes about an hour. One job builds RustPython 0.6.0 from its checked source archive, with the bundled standard library and the `_sqlite3` module. Then each Python version is measured in its own job, and Django's test suite runs in one job per interpreter and version, all in parallel. Each job downloads its interpreters with `fetch.py`, which checks their digests against `references.py`. The last job adds the test suites to each version's results and assembles the dashboards into one site. RustPython, which implements Python 3.14, is measured with every version; the free-threaded CPython 3.14 with the default version, 3.11.
 
-In the run summary, download `dashboard-conformity`, unzip the archive and open `index.html`. The workflow enables the application and package scenarios. An observed incompatibility is a measurement result. A failure of the CPython reference in the standard library corpus turns the job red and stays visible in the report when it could be produced.
+In the run summary, download `dashboard-conformity`, unzip the archive and open `index.html`. The workflow enables the application and package scenarios. An observed incompatibility is a measurement result. A failure of the CPython reference in the standard library corpus turns the job red and stays visible in the report when it could be produced. So does a selected CPython test whose method the sources of that version no longer define where the selection expects it, because its link would point to a whole file.
 
 On `main`, a successful measurement is then published to GitHub Pages by the `publish` job. This deployment assumes the repository's Pages source is set to **GitHub Actions** (Settings › Pages › Build and deployment).
+
+## Selecting CPython tests
+
+The selected methods are listed in `UPSTREAM` in [corpus.py](corpus.py). [select_upstream.py](select_upstream.py) applies the selection rules; run it with the newest Python, which parses the sources of every version:
+
+```sh
+python3.14 select_upstream.py candidates test_heapq.py test_json/test_decode.py
+python3.14 select_upstream.py check            # every selected test
+python3.14 select_upstream.py check test.test_heapq.TestHeapPython.test_push_pop
+```
+
+`candidates` lists the methods that every measured version defines under the same test case class and name, with those inherited from a mixin of the same file, and leaves out the methods whose source uses CPython internals, a subprocess or the test machine. `check` runs tests on the exact CPython of each version and checks that each source link points to a line; it exits with 1 otherwise. It looks for `python3.11` to `python3.14` on the PATH, warns when one is another release than the reference, and takes `--python 3.13=/path/to/python3.13`. The CPython sources are downloaded once into `.cache/sources`, about 130 MB.
 
 ## Tests
 
