@@ -43,7 +43,7 @@ class Reference:
     # NumPy 2.4.4 wheels for the scenario, per interpreter. An interpreter without
     # an entry has no pinned wheel and reports "No wheel".
     numpy: dict = field(default_factory=dict)
-    # Keys of notes the dashboard shows for this version, such as a beta interpreter.
+    # Keys of notes the dashboard shows for this version, such as a missing interpreter.
     notes: tuple = ()
 
     @property
@@ -85,14 +85,13 @@ REFERENCES = {
     # at NumPy 1.26.4.
     "3.11": Reference("3.11.17", "bfb74ad39efae27cda510f134ab408e00f9992c56851cfc0b1cdb5646da11599", {
         "cpython": cpython_build("3.11.17", "7cc8d9dce9ea23c31267e7f244005c8979da04794b7737a3a30e62b03abeb120"),
+        # PyPy 8.0.1 is the last release that implements Python 3.11.
         "pypy": Archive("https://downloads.python.org/pypy/pypy3.11-v8.0.1-linux64.tar.gz",
                         "706965bcf372752ba69dafd59d860e51bc2fadbb0f8a47cec3426125d7058ceb"),
         # GraalPy 24.2 is the last release that implements Python 3.11.
         "graalpy": Archive("https://github.com/oracle/graalpython/releases/download/graal-24.2.2/"
                            "graalpy-community-24.2.2-linux-amd64.tar.gz",
                            "384642677b76c26d6be1cf6bce2bc94d49df53845dd506414d95e2322bc9ac5d"),
-        # The free-threaded build implements Python 3.14: it is measured once.
-        "freethreaded": FREETHREADED,
     }, {
         "cpython": Wheel(
             PYPI + "cf/c5/9fcb7e0e69cef59cf10c746b84f7d58b08bc66a6b7d459783c5a4f6101a6/"
@@ -110,11 +109,13 @@ REFERENCES = {
     # this ABI stop at NumPy 2.2.4.
     "3.12": Reference("3.12.15", "c2c4321961fab0fb999d66e0cecf521c2ab3994c7992873ea99e306c1094fd5a", {
         "cpython": cpython_build("3.12.15", "5ff9f0602ce964a529ed1e8555d3abab6341926d724402ba9a15e9e877191124"),
-        "pypy": Archive("https://downloads.python.org/pypy/pypy3.12-v8.0.1-linux64.tar.gz",
-                        "aeed27797777296d9c94e53bdfa608804696dbd4ff9f2213003cce064ee46ef8"),
+        "pypy": Archive("https://downloads.python.org/pypy/pypy3.12-v8.1.1-linux64.tar.gz",
+                        "19c877d8afcdf15bd7a05cb757ed7a8ad78a2f974cbbef942c3fc7b1c8586b99"),
         "graalpy": Archive("https://github.com/oracle/graalpython/releases/download/graal-25.2.4/"
                            "graalpy3.12-community-25.2.4-linux-amd64.tar.gz",
                            "98af303a6b714bde39077354733254f78023ddef06d61e14cb66a3a01f10ae82"),
+        # The free-threaded build implements Python 3.14: it is measured once.
+        "freethreaded": FREETHREADED,
     }, {
         "cpython": Wheel(
             PYPI + "0a/0d/0e3ecece05b7a7e87ab9fb587855548da437a061326fff64a223b6dcb78a/"
@@ -122,7 +123,7 @@ REFERENCES = {
             "81f4a14bee47aec54f883e0cad2d73986640c1590eb9bfaaba7ad17394481e6e",
         ),
         "freethreaded": FREETHREADED_NUMPY,
-    }, notes=("pypyBeta",)),
+    }),
     # PyPy has no release for Python 3.13. Oracle's GraalPy wheels of NumPy 2.4.4 are
     # built for GraalPy 25.3, not for GraalPy 25.6.
     "3.13": Reference("3.13.17", "6020bd10aff3bf4821be16f088ebb1591beb7b811dcd8fab1da8f7c22a7b27e7", {
@@ -150,8 +151,8 @@ REFERENCES = {
         "freethreaded": FREETHREADED_NUMPY,
     }, notes=("noPypy314",)),
 }
-# PyPy for Python 3.12 is a beta, so the dashboard opens on Python 3.11.
-DEFAULT = "3.11"
+# The version the dashboard opens on, served at the site root.
+DEFAULT = "3.12"
 
 
 def site_layout(reference):

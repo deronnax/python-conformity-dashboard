@@ -143,15 +143,15 @@ class ReferenceTests(unittest.TestCase):
     def test_the_default_version_is_at_the_root(self):
         layout = measure.site_layout(REFERENCES["3.12"])
         self.assertEqual(layout["current"], "3.12")
-        self.assertEqual(layout["versions"], [("3.11", ""), ("3.12", "3.12/"), ("3.13", "3.13/"), ("3.14", "3.14/")])
-        self.assertEqual(DEFAULT, "3.11")
+        self.assertEqual(layout["versions"], [("3.11", "3.11/"), ("3.12", ""), ("3.13", "3.13/"), ("3.14", "3.14/")])
+        self.assertEqual(DEFAULT, "3.12")
 
     def test_the_free_threaded_build_is_left_out_of_the_packages(self):
         self.assertEqual(measure.NOT_IN_PACKAGES, {"freethreaded"})
         self.assertIn("rustpython", measure.PURE_PYTHON_ONLY)
 
-    def test_the_beta_pypy_is_flagged(self):
-        self.assertEqual(REFERENCES["3.12"].notes, ("pypyBeta",))
+    def test_the_missing_interpreters_are_noted(self):
+        self.assertEqual(REFERENCES["3.12"].notes, ())
         self.assertEqual(REFERENCES["3.11"].notes, ())
         self.assertEqual(REFERENCES["3.13"].notes, ("noPypy313",))
         self.assertEqual(REFERENCES["3.14"].notes, ("noPypy314",))

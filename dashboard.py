@@ -806,7 +806,7 @@ def render_versions(site, copy):
 
 
 def render_notes(report, copy):
-    """Warnings that apply to the whole measured version, such as a beta interpreter."""
+    """Warnings that apply to the whole measured version, such as a missing interpreter."""
     return "".join(f'<p class="version-warning">{escape(copy[key])}</p>'
                    for key in report.get("notes", ()) if key in copy)
 
