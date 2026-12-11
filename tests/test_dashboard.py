@@ -245,9 +245,9 @@ class VersionSwitchTests(unittest.TestCase):
         self.assertIn('href="../3.12/index.html" data-version-link aria-current="page">Python 3.12', nested)
 
     def test_version_notes_are_shown_in_both_languages(self):
-        pages, _ = render(report(notes=["pypyBeta"]))
+        pages, _ = render(report(notes=["noPypy313"]))
         for language in ("en",):
-            self.assertIn(f'<p class="version-warning">{escape(COPY["pypyBeta"])}</p>', pages[language])
+            self.assertIn(f'<p class="version-warning">{escape(COPY["noPypy313"])}</p>', pages[language])
         pages, _ = render(report())
         self.assertNotIn("version-warning", pages["en"])
 

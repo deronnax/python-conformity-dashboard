@@ -75,11 +75,11 @@ jobs:
           - { python: "3.11", runtime: pypy }
           - { python: "3.11", runtime: graalpy }
           - { python: "3.11", runtime: rustpython }
-          - { python: "3.11", runtime: freethreaded }
           - { python: "3.12", runtime: cpython }
           - { python: "3.12", runtime: pypy }
           - { python: "3.12", runtime: graalpy }
           - { python: "3.12", runtime: rustpython }
+          - { python: "3.12", runtime: freethreaded }
           - { python: "3.13", runtime: cpython }
           - { python: "3.13", runtime: graalpy }
           - { python: "3.13", runtime: rustpython }
@@ -116,15 +116,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The default version is the site root. PyPy for Python 3.12 is a beta.
-          - { python: "3.11", folder: "" }
-          - { python: "3.12", folder: 3.12/ }
-          - { python: "3.13", folder: 3.13/ }
-          - { python: "3.14", folder: 3.14/ }
+          - { python: "3.11" }
+          - { python: "3.12" }
+          - { python: "3.13" }
+          - { python: "3.14" }
     env:
       PYTHON: runtimes/cpython/bin/python${{ matrix.python }}
-      # The published dashboard of this version.
-      PUBLISHED: https://${{ github.repository_owner }}.github.io/python-conformity-dashboard/${{ matrix.folder }}
+      SITE: https://${{ github.repository_owner }}.github.io/python-conformity-dashboard/
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -145,20 +143,32 @@ jobs:
         run: $PYTHON -B -m unittest discover -s tests
 
       # GitHub Pages replaces the whole site on each deployment, so the published
-      # history is downloaded, extended by this run and published again.
+      # history is downloaded, extended by this run and published again. A change of
+      # default version moves a dashboard between the root and its folder, so both
+      # addresses are tried and the report is recognized by its CPython reference.
+      - name: Download the published results of this version
+        run: |
+          for url in "$SITE" "${SITE}${{ matrix.python }}/"; do
+            curl -fsSL "${url}results.json" -o results.json || continue
+            if jq -e '.reference | startswith("${{ matrix.python }}.")' results.json > /dev/null; then
+              curl -fsSL "${url}history.json" -o history.json
+              exit 0
+            fi
+          done
+          rm -f results.json
+          echo "Not published yet."
+
       - name: Measure
         if: env.MEASURE == 'true'
         run: |
           chmod +x runtimes/rustpython/rustpython
-          curl -fsSL "${PUBLISHED}history.json" -o history.json || echo "No published history yet."
           $PYTHON -B measure.py --reference ${{ matrix.python }} --history history.json --runtimes runtimes \
             --benchmarks --applications --packages | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Regenerate the pages from the published results
         if: env.MEASURE == 'false'
         run: |
-          curl -fsSL "${PUBLISHED}results.json" -o results.json || { echo "Not published yet."; exit 0; }
-          curl -fsSL "${PUBLISHED}history.json" -o history.json
+          [ -f results.json ] || exit 0
           $PYTHON -B dashboard.py results.json --history history.json --version ${{ matrix.python }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -185,7 +195,7 @@ jobs:
           pattern: suite-*
           path: parts/
 
-      # The default version, 3.11, is the site root; the others are served from a
+      # The default version, 3.12, is the site root; the others are served from a
       # folder. The site is built in out/: site/ holds the page template, which
       # dashboard.py reads for every version. A measurement adds the test suites to each version's results.
       - name: Put each version in its folder
@@ -193,24 +203,25 @@ jobs:
           for part in parts/dashboard-*; do
             version=${part#parts/dashboard-}
             folder=out/$version
-            if [ $version = 3.11 ]; then folder=out; fi
+            if [ $version = 3.12 ]; then folder=out; fi
             if $MEASURE; then
               python3 -B dashboard.py $part/results.json --history $part/history.json --version $version \
                 --suites parts --output $folder
             else
-              mv $part $folder  # 3.11 comes first and creates out/
+              mkdir -p $folder
+              cp -R $part/. $folder
             fi
           done
 
-      # Python 3.11 used to be served under /3.11/, with a French page under fr/.
+      # Python 3.12 used to be served under /3.12/, with a French page under fr/.
       - name: Redirect the former addresses
         run: |
           redirect() {  # folder, target
             mkdir -p "out/$1"
             echo "<!doctype html><meta http-equiv=refresh content=\"0; url=$2\"><script>location.replace('$2' + location.search + location.hash)</script>" > "out/$1/index.html"
           }
-          redirect 3.11 ../
-          redirect 3.11/fr ../../
+          redirect 3.12 ../
+          redirect 3.12/fr ../../
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
