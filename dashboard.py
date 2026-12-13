@@ -702,6 +702,21 @@ def chart_scale(series, top, chart):
     return [(tick, str(tick)) for tick in sorted({0, top // 2, top})], lambda value: value / top
 
 
+def axis_moments(moments, x, gap=90):
+    """The dates written under the chart: the first and the last measurement, and the ones nearest
+    to a third and two thirds of the time between them, each at least gap pixels from the previous
+    one. Runs often cluster in time, so choosing by rank would write the labels on top of each other."""
+    if len(moments) <= 1:
+        return list(moments)
+    start, end = x(moments[0]), x(moments[-1])
+    shown = [moments[0]]
+    for share in (1 / 3, 2 / 3):
+        middle = min(moments, key=lambda moment: abs(x(moment) - (start + share * (end - start))))
+        if x(middle) - x(shown[-1]) >= gap and end - x(middle) >= gap:
+            shown.append(middle)
+    return shown + ([moments[-1]] if end - start >= gap else [])
+
+
 def render_chart(entries, chart, copy):
     series, top = history_series(entries, chart)
     if not series or not top:
@@ -725,7 +740,7 @@ def render_chart(entries, chart, copy):
     for tick, label in ticks:
         parts.append(f'<line class="grid" x1="{left}" x2="{width - right}" y1="{y(tick):.1f}" y2="{y(tick):.1f}"/>'
                      f'<text class="axis" x="{left - 8}" y="{y(tick) + 4:.1f}" text-anchor="end">{label}</text>')
-    shown = moments if len(moments) <= 4 else [moments[0], moments[len(moments) // 3], moments[2 * len(moments) // 3], moments[-1]]
+    shown = axis_moments(moments, x)
     for moment in shown:
         anchor = "middle" if 0 < moments.index(moment) < len(moments) - 1 or len(moments) == 1 else (
             "start" if moment == moments[0] else "end")
