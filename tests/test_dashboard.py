@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 from html import escape
 import unittest
 from pathlib import Path
@@ -481,6 +482,19 @@ class HistoryPageTests(unittest.TestCase):
         self.assertNotIn("selection-change", chart)
         self.assertNotIn(COPY["historySelectionChange"], chart)
         self.assertEqual(chart.count("<polyline"), 2)
+
+    def test_the_dates_under_a_chart_do_not_overlap_when_the_runs_cluster(self):
+        stamps = ["2026-11-12T05:00:00+00:00", "2026-11-13T05:00:00+00:00", "2026-11-14T05:00:00+00:00",
+                  "2026-11-15T05:00:00+00:00", "2026-11-16T05:00:00+00:00", "2026-12-11T05:00:00+00:00"]
+        pages, _ = render(report(), self.previous(*stamps))
+        chart = self.common_chart(pages["en"])
+        labels = re.findall(r'<text class="axis" x="([\d.]+)" y="240" text-anchor="\w+">(\d{4}-\d\d-\d\d)</text>', chart)
+        self.assertGreaterEqual(len(labels), 2)
+        positions = [float(position) for position, _ in labels]
+        self.assertEqual(positions, sorted(positions))
+        for before, after in zip(positions, positions[1:]):
+            self.assertGreaterEqual(after - before, 80)
+        self.assertEqual([date for _, date in labels][0], "2026-11-12")
 
     def test_the_cpython_tests_have_a_chart_that_breaks_when_the_selection_grows(self):
         rows = report()["upstream"]

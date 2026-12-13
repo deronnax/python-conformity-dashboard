@@ -36,11 +36,26 @@ BOTTLE = (
     Wheel(PYPI + "83/f6/b55ec74cfe68c6584163faa311503c20b0da4c09883a41e8e00d6726c954/bottle-0.13.4-py2.py3-none-any.whl",
           "045684fbd2764eac9cdeb824861d1551d113e8b683d8d26e296898d3dd99a12e"),
 )
+ATTRS = (
+    Wheel(PYPI + "64/b4/17d4b0b2a2dc85a6df63d1157e028ed19f90d4cd97c36717afef2bc2f395/attrs-26.1.0-py3-none-any.whl",
+          "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309"),
+)
+CLICK = (
+    Wheel(PYPI + "31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl",
+          "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"),
+)
+MARKDOWN = (
+    Wheel(PYPI + "61/54/188fcc228c71a4ae33244008af08c2e7b1945b657390f56d82dfbe4059f0/markdown-3.11.4-py3-none-any.whl",
+          "2e30b19cead1968f391206e184ca67dfe6805c2eb8f383fb07b4dc90f8288075"),
+)
 CHECKS = (
     ("django-template", "Django", "5.2.19", DJANGO),
     ("django-sqlite", "Django", "5.2.19", DJANGO),
     ("bottle-route", "Bottle", "0.13.4", BOTTLE),
     ("numpy-array", "NumPy", "2.4.4", None),
+    ("attrs-class", "attrs", "26.1.0", ATTRS),
+    ("click-command", "Click", "8.5.1", CLICK),
+    ("markdown-render", "Markdown", "3.11.4", MARKDOWN),
 )
 WORKER = Path(__file__).with_name("application_checks.py")
 

@@ -533,6 +533,327 @@ PROBES = (
               connection.execute('create table example (value pair)')
               connection.execute("insert into example values ('1,2')")
           """),
+    Probe("asyncio-wait-for-timeout", "asyncio.wait_for", "Raise TimeoutError when the deadline passes",
+          "module.run(main())",
+          "str: 'timeout'", None,
+          setup="""
+              async def main():
+                  try:
+                      await api(module.sleep(10), 0.01)
+                  except TimeoutError:
+                      return 'timeout'
+          """),
+    Probe("asyncio-timeout-context", "asyncio.timeout", "Cancel the body of a timeout block at the deadline",
+          "module.run(main())",
+          "str: 'timeout'", None,
+          setup="""
+              async def main():
+                  try:
+                      async with api(0.01):
+                          await module.sleep(10)
+                  except TimeoutError:
+                      return 'timeout'
+          """),
+    Probe("asyncio-gather-order", "asyncio.gather", "Return results in the order of the arguments",
+          "module.run(main())",
+          "list: ['slow', 'fast']", None,
+          setup="""
+              async def delayed(value, delay):
+                  await module.sleep(delay)
+                  return value
+
+              async def main():
+                  return await api(delayed('slow', 0.02), delayed('fast', 0))
+          """),
+    Probe("asyncio-gather-exceptions", "asyncio.gather", "Return an exception instead of raising it",
+          "module.run(main())",
+          "tuple: ('ValueError', 'ok')", None,
+          setup="""
+              async def fail():
+                  raise ValueError('boom')
+
+              async def main():
+                  first, second = await api(fail(), module.sleep(0, 'ok'), return_exceptions=True)
+                  return type(first).__name__, second
+          """),
+    Probe("asyncio-cancel", "asyncio.Task.cancel", "Cancel a pending task",
+          "module.run(main())",
+          "tuple: (True, True)", None,
+          setup="""
+              async def main():
+                  task = module.create_task(module.sleep(10))
+                  await module.sleep(0)
+                  task.cancel()
+                  try:
+                      await task
+                  except module.CancelledError:
+                      return task.cancelled(), task.done()
+          """),
+    Probe("asyncio-queue", "asyncio.Queue", "Serve items in first-in, first-out order",
+          "module.run(main())",
+          "tuple: ([3, 1, 2], True)", None,
+          setup="""
+              async def main():
+                  queue = api()
+                  for item in (3, 1, 2):
+                      queue.put_nowait(item)
+                  return [await queue.get() for _ in range(3)], queue.empty()
+          """),
+    Probe("asyncio-queue-full", "asyncio.Queue.put_nowait", "Raise QueueFull on a full bounded queue",
+          "module.run(main())",
+          "exception: asyncio.QueueFull", None,
+          setup="""
+              async def main():
+                  queue = module.Queue(maxsize=1)
+                  queue.put_nowait(1)
+                  queue.put_nowait(2)
+          """),
+    Probe("asyncio-event", "asyncio.Event", "Wake a waiter when the event is set",
+          "module.run(main())",
+          "tuple: (False, True, True)", None,
+          setup="""
+              async def main():
+                  event = api()
+                  waiter = module.create_task(event.wait())
+                  await module.sleep(0)
+                  before = waiter.done()
+                  event.set()
+                  await waiter
+                  return before, waiter.done(), event.is_set()
+          """),
+    Probe("asyncio-semaphore", "asyncio.Semaphore", "Limit how many tasks hold a semaphore",
+          "module.run(main())",
+          "int: 2", None,
+          setup="""
+              async def main():
+                  semaphore = api(2)
+                  running = peak = 0
+
+                  async def work():
+                      nonlocal running, peak
+                      async with semaphore:
+                          running += 1
+                          peak = max(peak, running)
+                          await module.sleep(0.01)
+                          running -= 1
+
+                  await module.gather(*(work() for _ in range(5)))
+                  return peak
+          """),
+    Probe("sqlite-executemany", "sqlite3.Connection.executemany", "Insert several rows and count them",
+          "(connection.execute('select sum(n), count(*) from t').fetchone(), cursor.rowcount)",
+          "tuple: ((6, 3), 3)", None,
+          setup="""
+              connection = module.connect(':memory:')
+              connection.execute('create table t (n integer)')
+              cursor = api(connection, 'insert into t values (?)', [(1,), (2,), (3,)])
+          """),
+    Probe("sqlite-lastrowid", "sqlite3.Cursor.lastrowid", "Report the row id of the last insert",
+          "(connection.execute('insert into t (v) values (?)', ('b',)).lastrowid, connection.execute('select count(*) from t').fetchone()[0])",
+          "tuple: (2, 2)", None,
+          setup="""
+              connection = module.connect(':memory:')
+              connection.execute('create table t (id integer primary key, v text)')
+              connection.execute('insert into t (v) values (?)', ('a',))
+              api = connection.execute
+          """),
+    Probe("sqlite-context-commit", "sqlite3.Connection", "Commit the transaction when a with block succeeds",
+          "connection.execute('select count(*) from t').fetchone()[0]",
+          "int: 1", None,
+          setup="""
+              connection = api(':memory:')
+              connection.execute('create table t (n integer)')
+              with connection:
+                  connection.execute('insert into t values (1)')
+              try:
+                  with connection:
+                      connection.execute('insert into t values (2)')
+                      raise RuntimeError
+              except RuntimeError:
+                  pass
+          """),
+    Probe("sqlite-aggregate", "sqlite3.Connection.create_aggregate", "Register a Python aggregate",
+          "connection.execute('select total(v) from t').fetchone()",
+          "tuple: (9,)", None,
+          setup="""
+              class Total:
+                  def __init__(self):
+                      self.value = 0
+
+                  def step(self, value):
+                      self.value += value
+
+                  def finalize(self):
+                      return self.value
+
+              connection = module.connect(':memory:')
+              api = connection.create_aggregate
+              api('total', 1, Total)
+              connection.execute('create table t (v integer)')
+              connection.executemany('insert into t values (?)', [(4,), (5,)])
+          """),
+    Probe("sqlite-text-factory", "sqlite3.connect", "Return TEXT columns as bytes with a text factory",
+          'connection.execute("select \'abc\'").fetchone()',
+          "tuple: (b'abc',)", None,
+          setup="""
+              connection = api(':memory:')
+              connection.text_factory = bytes
+          """),
+    Probe("ssl-cert-time", "ssl.cert_time_to_seconds", "Convert a certificate time to seconds",
+          "api('Jan  5 09:34:43 2018 GMT')",
+          "int: 1515144883", None),
+    Probe("ssl-pem-der", "ssl.DER_cert_to_PEM_cert", "Round-trip a certificate between DER and PEM",
+          "(pem.splitlines()[0], pem.splitlines()[-1], module.PEM_cert_to_DER_cert(pem) == der)",
+          "tuple: ('-----BEGIN CERTIFICATE-----', '-----END CERTIFICATE-----', True)", None,
+          setup="""
+              der = bytes(range(64))
+              pem = api(der)
+          """),
+    Probe("ssl-protocol-constants", "ssl.SSLContext", "Create a server context that does not verify peers",
+          "(context.verify_mode == module.CERT_NONE, context.check_hostname)",
+          "tuple: (True, False)", None,
+          setup="context = api(module.PROTOCOL_TLS_SERVER)"),
+    Probe("zoneinfo-fixed-offset", "zoneinfo.ZoneInfo.from_file", "Apply a fixed offset and abbreviation from a TZif file",
+          "(moment.utcoffset() == timedelta(hours=5, minutes=30), moment.tzname(), moment.dst() == timedelta(0))",
+          "tuple: (True, 'IST', True)", None,
+          setup=r"""
+              from datetime import datetime, timedelta
+              from io import BytesIO
+              from struct import pack
+
+              header = b'TZif' + bytes(16) + pack('>6I', 0, 0, 0, 0, 1, 4)
+              zone = api(BytesIO(header + pack('>iBB', 19800, 0, 0) + b'IST\0'), key='Example/Fixed')
+              moment = datetime(2024, 1, 1, tzinfo=zone)
+          """),
+    Probe("zoneinfo-key", "zoneinfo.ZoneInfo.from_file", "Keep the key given to a file-based zone",
+          "(zone.key, str(zone))",
+          "tuple: ('Example/Fixed', 'Example/Fixed')", None,
+          setup=r"""
+              from datetime import datetime, timedelta
+              from io import BytesIO
+              from struct import pack
+
+              header = b'TZif' + bytes(16) + pack('>6I', 0, 0, 0, 0, 1, 4)
+              zone = api(BytesIO(header + pack('>iBB', 19800, 0, 0) + b'IST\0'), key='Example/Fixed')
+          """),
+    Probe("zoneinfo-invalid-key", "zoneinfo.ZoneInfo", "Reject a key that leaves the zone directory",
+          "api('../zoneinfo')",
+          "exception: ValueError", None),
+    Probe("zoneinfo-not-found", "zoneinfo.ZoneInfo", "Raise ZoneInfoNotFoundError for an unknown zone",
+          "api('Nowhere/Nothing')",
+          "exception: zoneinfo.ZoneInfoNotFoundError", None),
+    Probe("decimal-sqrt", "decimal.Decimal.sqrt", "Round a square root to the context precision",
+          "str(api(module.Decimal(2)))",
+          "str: '1.414213562373095048801688724'", None),
+    Probe("decimal-normalize", "decimal.Decimal.normalize", "Strip trailing zeros from a coefficient",
+          "(str(api(module.Decimal('120.00'))), str(module.Decimal('0.0000').normalize()))",
+          "tuple: ('1.2E+2', '0')", None),
+    Probe("decimal-as-tuple", "decimal.Decimal.as_tuple", "Describe a decimal as sign, digits and exponent",
+          "tuple(api(module.Decimal('-3.140')))",
+          "tuple: (1, (3, 1, 4, 0), -3)", None),
+    Probe("decimal-divide-zero", "decimal.Decimal.__truediv__", "Raise DivisionByZero for a nonzero dividend",
+          "api(module.Decimal(1), module.Decimal(0))",
+          "exception: decimal.DivisionByZero", None,
+          setup="api = lambda a, b: a / b"),
+    Probe("decimal-nan-compare", "decimal.Decimal.__lt__", "Reject an ordering comparison with a NaN",
+          "api(module.Decimal('NaN'), 1)",
+          "exception: decimal.InvalidOperation", None,
+          setup="api = lambda a, b: a < b"),
+    Probe("fractions-limit", "fractions.Fraction.limit_denominator", "Find the closest fraction with a small denominator",
+          "str(api(module.Fraction('3.1415926535897932'), 1000))",
+          "str: '355/113'", None,
+          setup="api = lambda value, limit: value.limit_denominator(limit)"),
+    Probe("fractions-str", "fractions.Fraction", "Reduce a fraction to lowest terms",
+          "(str(api(6, 4)), str(api('0.75')), str(api(1, 3) + api(1, 6)))",
+          "tuple: ('3/2', '3/4', '1/2')", None),
+    Probe("statistics-multimode", "statistics.multimode", "List every most common value in first-seen order",
+          "api('aabbccd')",
+          "list: ['a', 'b', 'c']", None),
+    Probe("statistics-median", "statistics.median", "Average the two middle values of an even sample",
+          "(api([1, 3, 5, 7]), module.median_low([1, 3, 5, 7]), module.median_high([1, 3, 5, 7]))",
+          "tuple: (4.0, 3, 5)", None),
+    Probe("shlex-split", "shlex.split", "Split a command line with quotes and escapes",
+          'api(\'a \\\'b c\\\' "d e" f\\\\ g\')',
+          "list: ['a', 'b c', 'd e', 'f g']", None),
+    Probe("shlex-quote", "shlex.quote", "Quote a string for a POSIX shell",
+          '(api(\'a b\'), api(\'safe\'), api("it\'s"))',
+          'tuple: ("\'a b\'", \'safe\', \'\\\'it\\\'"\\\'"\\\'s\\\'\')', None),
+    Probe("textwrap-shorten", "textwrap.shorten", "Collapse whitespace and truncate with a placeholder",
+          "(api('Hello  world!', width=12), api('Hello world!', width=11))",
+          "tuple: ('Hello world!', 'Hello [...]')", None),
+    Probe("textwrap-dedent", "textwrap.dedent", "Remove the common leading whitespace",
+          "api('  a\\n    b\\n  c')",
+          "str: 'a\\n  b\\nc'", None),
+    Probe("heapq-merge", "heapq.merge", "Merge sorted inputs lazily",
+          "list(api([1, 4, 7], [2, 5], [0, 9]))",
+          "list: [0, 1, 2, 4, 5, 7, 9]", None),
+    Probe("heapq-nlargest", "heapq.nlargest", "Pick the largest items with a key",
+          "api(2, ['aaa', 'b', 'cc', 'dddd'], key=len)",
+          "list: ['dddd', 'aaa']", None),
+    Probe("bisect-key", "bisect.bisect_left", "Search with a key function",
+          "(api(['a', 'bb', 'ccc'], 2, key=len), module.bisect_right(['a', 'bb', 'ccc'], 2, key=len))",
+          "tuple: (1, 2)", None),
+    Probe("functools-cache-info", "functools.lru_cache", "Count cache hits and misses",
+          "tuple(square.cache_info())",
+          "tuple: (2, 3, 2, 2)", None,
+          setup="""
+              @api(maxsize=2)
+              def square(n):
+                  return n * n
+
+              for n in (1, 2, 1, 3, 1):
+                  square(n)
+          """),
+    Probe("functools-singledispatch", "functools.singledispatch", "Dispatch on the type of the first argument",
+          "(describe(1), describe(True), describe('x'), describe(2.5))",
+          "tuple: ('int', 'int', 'str', 'object')", None,
+          setup="""
+              @api
+              def describe(value):
+                  return 'object'
+
+              @describe.register
+              def _(value: int):
+                  return 'int'
+
+              @describe.register(str)
+              def _(value):
+                  return 'str'
+          """),
+    Probe("contextlib-exitstack", "contextlib.ExitStack", "Call registered callbacks in reverse order",
+          "order",
+          "list: ['second', 'first']", None,
+          setup="""
+              order = []
+              with api() as stack:
+                  stack.callback(order.append, 'first')
+                  stack.callback(order.append, 'second')
+          """),
+    Probe("uuid-uuid5", "uuid.uuid5", "Derive a name-based UUID",
+          "str(api(module.NAMESPACE_DNS, 'python.org'))",
+          "str: '886313e1-3b8a-5372-9b90-0c9aee199e5d'", None),
+    Probe("ipaddress-network", "ipaddress.ip_network", "Count addresses and hosts of an IPv4 network",
+          "(network.num_addresses, len(list(network.hosts())), str(network.broadcast_address), str(network.netmask))",
+          "tuple: (16, 14, '192.0.2.15', '255.255.255.240')", None,
+          setup="network = api('192.0.2.0/28')"),
+    Probe("tomllib-loads", "tomllib.loads", "Parse tables, arrays and typed values",
+          'api(\'a = 1\\nb = [1.5, "x"]\\n[t]\\nc = true\')',
+          "dict: {'a': 1, 'b': [1.5, 'x'], 't': {'c': True}}", None),
+    Probe("graphlib-order", "graphlib.TopologicalSorter", "Order nodes after their predecessors",
+          "list(sorter.static_order())",
+          "list: ['a', 'b', 'c']", None,
+          setup="sorter = api({'c': {'a', 'b'}, 'b': {'a'}})"),
+    Probe("string-template", "string.Template.safe_substitute", "Leave unknown placeholders in place",
+          "api(module.Template('$a and ${b} and $c'), a=1, b=2)",
+          "str: '1 and 2 and $c'", None,
+          setup="api = lambda template, **values: template.safe_substitute(**values)"),
+    Probe("operator-itemgetter", "operator.itemgetter", "Fetch several items at once",
+          "(api(1)([4, 5, 6]), api(0, 2)([4, 5, 6]), api('k')({'k': 'v'}))",
+          "tuple: (5, (4, 6), 'v')", None),
+    Probe("collections-counter", "collections.Counter", "Count items and list the most common",
+          "(counter.most_common(2), counter['z'], sorted((counter - module.Counter('aa')).items()))",
+          "tuple: ([('a', 5), ('b', 2)], 0, [('a', 3), ('b', 2), ('c', 1), ('d', 1), ('r', 2)])", None,
+          setup="counter = api('abracadabra')"),
 )
 
 
@@ -609,7 +930,6 @@ CONTRACTS = {
     "csv-nul": ("unclassified", None),
     "csv-strict": ("stdlib_spec", "csv.html#csv.Dialect.strict"),
     "csv-restkey": ("stdlib_spec", "csv.html#csv.DictReader"),
-    "itertools-pairwise": ("stdlib_spec", "itertools.html#itertools.pairwise"),
     # The documentation does not say how far islice() advances the source iterator.
     "itertools-islice": ("unclassified", None),
     "itertools-accumulate": ("stdlib_spec", "itertools.html#itertools.accumulate"),
@@ -645,6 +965,54 @@ CONTRACTS = {
     "deque-threads": ("stdlib_spec", "collections.html#collections.deque"),
     "sqlite-decltypes-expression": ("stdlib_spec", "sqlite3.html#sqlite3.PARSE_DECLTYPES"),
     "sqlite-converter": ("stdlib_spec", "sqlite3.html#sqlite3.register_converter"),
+    "asyncio-wait-for-timeout": ("stdlib_spec", "asyncio-task.html#asyncio.wait_for"),
+    "asyncio-timeout-context": ("stdlib_spec", "asyncio-task.html#asyncio.timeout"),
+    "asyncio-gather-order": ("stdlib_spec", "asyncio-task.html#asyncio.gather"),
+    "asyncio-gather-exceptions": ("stdlib_spec", "asyncio-task.html#asyncio.gather"),
+    "asyncio-cancel": ("stdlib_spec", "asyncio-task.html#asyncio.Task.cancel"),
+    "asyncio-queue": ("stdlib_spec", "asyncio-queue.html#asyncio.Queue"),
+    "asyncio-queue-full": ("stdlib_spec", "asyncio-queue.html#asyncio.Queue.put_nowait"),
+    "asyncio-event": ("stdlib_spec", "asyncio-sync.html#asyncio.Event"),
+    "asyncio-semaphore": ("stdlib_spec", "asyncio-sync.html#asyncio.Semaphore"),
+    "sqlite-executemany": ("stdlib_spec", "sqlite3.html#sqlite3.Cursor.executemany"),
+    "sqlite-lastrowid": ("stdlib_spec", "sqlite3.html#sqlite3.Cursor.lastrowid"),
+    "sqlite-context-commit": ("stdlib_spec", "sqlite3.html#sqlite3-connection-context-manager"),
+    "sqlite-aggregate": ("stdlib_spec", "sqlite3.html#sqlite3.Connection.create_aggregate"),
+    "sqlite-text-factory": ("stdlib_spec", "sqlite3.html#sqlite3.Connection.text_factory"),
+    "ssl-cert-time": ("stdlib_spec", "ssl.html#ssl.cert_time_to_seconds"),
+    "ssl-pem-der": ("stdlib_spec", "ssl.html#ssl.DER_cert_to_PEM_cert"),
+    "ssl-protocol-constants": ("stdlib_spec", "ssl.html#ssl.SSLContext"),
+    "zoneinfo-fixed-offset": ("stdlib_spec", "zoneinfo.html#zoneinfo.ZoneInfo.from_file"),
+    "zoneinfo-key": ("stdlib_spec", "zoneinfo.html#zoneinfo.ZoneInfo.key"),
+    "zoneinfo-invalid-key": ("stdlib_spec", "zoneinfo.html#zoneinfo.ZoneInfo"),
+    "zoneinfo-not-found": ("stdlib_spec", "zoneinfo.html#zoneinfo.ZoneInfoNotFoundError"),
+    "decimal-sqrt": ("stdlib_spec", "decimal.html#decimal.Decimal.sqrt"),
+    "decimal-normalize": ("stdlib_spec", "decimal.html#decimal.Decimal.normalize"),
+    "decimal-as-tuple": ("stdlib_spec", "decimal.html#decimal.Decimal.as_tuple"),
+    "decimal-divide-zero": ("stdlib_spec", "decimal.html#decimal.DivisionByZero"),
+    "decimal-nan-compare": ("stdlib_spec", "decimal.html#special-values"),
+    "fractions-limit": ("stdlib_spec", "fractions.html#fractions.Fraction.limit_denominator"),
+    "fractions-str": ("stdlib_spec", "fractions.html#fractions.Fraction"),
+    "statistics-multimode": ("stdlib_spec", "statistics.html#statistics.multimode"),
+    "statistics-median": ("stdlib_spec", "statistics.html#statistics.median"),
+    "shlex-split": ("stdlib_spec", "shlex.html#shlex.split"),
+    "shlex-quote": ("stdlib_spec", "shlex.html#shlex.quote"),
+    "textwrap-shorten": ("stdlib_spec", "textwrap.html#textwrap.shorten"),
+    "textwrap-dedent": ("stdlib_spec", "textwrap.html#textwrap.dedent"),
+    "heapq-merge": ("stdlib_spec", "heapq.html#heapq.merge"),
+    "heapq-nlargest": ("stdlib_spec", "heapq.html#heapq.nlargest"),
+    "bisect-key": ("stdlib_spec", "bisect.html#bisect.bisect_left"),
+    "functools-cache-info": ("stdlib_spec", "functools.html#functools.lru_cache"),
+    "functools-singledispatch": ("stdlib_spec", "functools.html#functools.singledispatch"),
+    "contextlib-exitstack": ("stdlib_spec", "contextlib.html#contextlib.ExitStack"),
+    "uuid-uuid5": ("stdlib_spec", "uuid.html#uuid.uuid5"),
+    "ipaddress-network": ("stdlib_spec", "ipaddress.html#ipaddress.ip_network"),
+    "tomllib-loads": ("stdlib_spec", "tomllib.html#tomllib.loads"),
+    "graphlib-order": ("stdlib_spec", "graphlib.html#graphlib.TopologicalSorter.static_order"),
+    "string-template": ("stdlib_spec", "string.html#string.Template.safe_substitute"),
+    "operator-itemgetter": ("stdlib_spec", "operator.html#operator.itemgetter"),
+    "itertools-pairwise": ("stdlib_spec", "itertools.html#itertools.pairwise"),
+    "collections-counter": ("stdlib_spec", "collections.html#collections.Counter"),
 }
 
 
@@ -1010,6 +1378,54 @@ UPSTREAM = {
         "test.test_numeric_tower.HashTest.test_integers",
         "test.test_numeric_tower.HashTest.test_binary_floats",
         "test.test_numeric_tower.ComparisonTest.test_mixed_comparisons",
+        "test.test_float.GeneralFloatCases.test_float",
+        "test.test_float.GeneralFloatCases.test_is_integer",
+        "test.test_float.FormatTestCase.test_issue35560",
+        "test.test_complex.ComplexTest.test_truediv",
+        "test.test_complex.ComplexTest.test_richcompare_boundaries",
+        "test.test_complex.ComplexTest.test_pow_with_small_integer_exponents",
+        "test.test_set.TestSet.test_new_or_init",
+        "test.test_set.TestFrozenSetSubclass.test_cyclical_repr",
+        "test.test_set.TestBasicOpsMixedStringBytes.test_copy",
+        "test.test_dict.DictTest.test_invalid_keyword_arguments",
+        "test.test_dict.DictTest.test_errors_in_view_containment_check",
+        "test.test_dict.DictTest.test_instance_dict_getattr_str_subclass",
+        "test.test_memoryview.BytesMemoryviewTest.test_getitem",
+        "test.test_memoryview.ArrayMemoryviewTest.test_release",
+        "test.test_memoryview.BytesMemorySliceTest.test_issue22668",
+        "test.test_enumerate.SubclassTestCase.test_kwargs",
+        "test.test_enumerate.TestBig.test_exception_propagation",
+        "test.test_enumerate.EnumerateStartTestCase.test_kwargs",
+        "test.test_iter.TestCase.test_iter_basic",
+        "test.test_iter.TestCase.test_reduce_mutating_builtins_iter",
+        "test.test_iter.TestCase.test_iter_range",
+        "test.test_index.BaseTestCase.test_basic",
+        "test.test_index.ListTestCase.test_setdelitem",
+        "test.test_index.ByteArrayTestCase.test_wrappers",
+        "test.test_richcmp.VectorTest.test_mixed",
+        "test.test_richcmp.NumberTest.test_values",
+        "test.test_richcmp.MiscTest.test_exception_message",
+        "test.test_dictviews.DictSetTest.test_constructors_not_callable",
+        "test.test_dictviews.DictSetTest.test_dict_mixed_keys_items",
+        "test.test_dictviews.DictSetTest.test_keys_set_operations",
+        "test.test_pow.PowTest.test_powint",
+        "test.test_pow.PowTest.test_powfloat",
+        "test.test_pow.PowTest.test_other",
+        "test.test_unary.UnaryOpTestCase.test_negative",
+        "test.test_unary.UnaryOpTestCase.test_positive",
+        "test.test_unary.UnaryOpTestCase.test_invert",
+        "test.test_property.PropertyTests.test_property_decorator_baseclass",
+        "test.test_property.PropertyTests.test_property_set_name_incorrect_args",
+        "test.test_property.PropertyUnreachableAttributeWithName.test_get_property",
+        "test.test_strtod.StrtodTests.test_short_halfway_cases",
+        "test.test_strtod.StrtodTests.test_underflow_boundary",
+        "test.test_strtod.StrtodTests.test_bigcomp",
+        "test.test_contains.TestContains.test_common_tests",
+        "test.test_contains.TestContains.test_builtin_sequence_types",
+        "test.test_contains.TestContains.test_nonreflexive",
+        "test.test_long.LongTest.test_karatsuba",
+        "test.test_long.LongTest.test_mixed_compares",
+        "test.test_long.LongTest.test_huge_rshift",
     ),
     "enum": (
         "test.test_enum.TestSpecial.test_custom_strenum",
@@ -1261,6 +1677,60 @@ UPSTREAM = {
         "test.test_memoryio.PyStringIOTest.test_newline_none",
         "test.test_memoryio.PyStringIOTest.test_newlines_property",
         "test.test_memoryio.PyStringIOTest.test_lone_surrogates",
+    ),
+    "marshal": (
+        "test.test_marshal.IntTestCase.test_ints",
+        "test.test_marshal.ExceptionTestCase.test_exceptions",
+        "test.test_marshal.BufferTestCase.test_memoryview",
+        "test.test_marshal.BugsTestCase.test_large_marshal",
+        "test.test_marshal.InstancingTestCase.testFloat",
+        "test.test_marshal.InstancingTestCase.testDict",
+    ),
+    "queue": (
+        "test.test_queue.PyQueueTest.test_queue_task_done",
+        "test.test_queue.CQueueTest.test_basic",
+        "test.test_queue.PyLifoQueueTest.test_nowait",
+        "test.test_queue.PyPriorityQueueTest.test_queue_task_done",
+        "test.test_queue.CPriorityQueueTest.test_basic",
+        "test.test_queue.PySimpleQueueTest.test_order",
+    ),
+    "time": (
+        "test.test_time.TimeTestCase.test_data_attributes",
+        "test.test_time.TimeTestCase.test_epoch",
+        "test.test_time.TimeTestCase.test_strptime",
+        "test.test_time.TimeTestCase.test_asctime_bounding_check",
+        "test.test_time.TimeTestCase.test_localtime_without_arg",
+        "test.test_time.TimeTestCase.test_get_clock_info",
+        "test.test_strptime.LocaleTime_Tests.test_weekday",
+        "test.test_strptime.TimeRETests.test_pattern_escaping",
+        "test.test_strptime.StrptimeTests.test_year",
+        "test.test_strptime.StrptimeTests.test_second",
+        "test.test_strptime.StrptimeTests.test_bad_offset",
+        "test.test_strptime.Strptime12AMPMTests.test_twelve_noon_midnight",
+    ),
+    "timeit": (
+        "test.test_timeit.TestTimeit.test_reindent_empty",
+        "test.test_timeit.TestTimeit.test_timer_empty_stmt",
+        "test.test_timeit.TestTimeit.test_timeit_function_zero_iters",
+        "test.test_timeit.TestTimeit.test_repeat_callable_setup",
+        "test.test_timeit.TestTimeit.test_main_seconds",
+        "test.test_timeit.TestTimeit.test_main_fixed_reps",
+    ),
+    "weakref": (
+        "test.test_weakset.TestWeakSet.test_methods",
+        "test.test_weakset.TestWeakSet.test_and",
+        "test.test_weakset.TestWeakSet.test_gt",
+        "test.test_weakset.TestWeakSet.test_clear",
+        "test.test_weakset.TestWeakSet.test_update",
+        "test.test_weakset.TestWeakSet.test_isub",
+    ),
+    "numbers": (
+        "test.test_numeric_tower.HashTest.test_bools",
+        "test.test_numeric_tower.HashTest.test_complex",
+        "test.test_numeric_tower.HashTest.test_decimals",
+        "test.test_numeric_tower.HashTest.test_fractions",
+        "test.test_numeric_tower.HashTest.test_hash_normalization",
+        "test.test_numeric_tower.ComparisonTest.test_complex",
     ),
 }
 
