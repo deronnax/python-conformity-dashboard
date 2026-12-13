@@ -417,7 +417,7 @@ def main():
                         help="history.json from an earlier run, extended by this one. Repeatable: only "
                              "entries measured against the same Python version are kept")
     parser.add_argument("--benchmarks", action="store_true", help="Time compute kernels and standard library workloads")
-    parser.add_argument("--applications", action="store_true", help="Run Django, Bottle and NumPy scenarios in a temporary directory")
+    parser.add_argument("--applications", action="store_true", help="Run the Django, Bottle, NumPy, attrs, Click and Markdown scenarios in a temporary directory")
     parser.add_argument("--packages", action="store_true", help="Install and import the 50 most downloaded PyPI projects")
     parser.add_argument("--source", type=Path, help="Official CPython source archive of that version, downloaded when omitted")
     parser.add_argument("--output", type=Path, default=ROOT / "dist", help="Directory of the generated site")

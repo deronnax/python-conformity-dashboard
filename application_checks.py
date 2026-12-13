@@ -80,11 +80,79 @@ def numpy_array():
     assert np.allclose(solution, [2.0, 1.0], rtol=1e-12, atol=1e-12), solution
 
 
+def attrs_class():
+    import attrs
+
+    @attrs.define
+    class Point:
+        x: int = attrs.field(converter=int, validator=attrs.validators.ge(0))
+        y: int = 0
+        tags: list = attrs.field(factory=list, eq=False)
+
+    point = Point("3", tags=["a"])
+    assert point == Point(3, 0), point
+    assert attrs.asdict(point) == {"x": 3, "y": 0, "tags": ["a"]}, attrs.asdict(point)
+    assert attrs.evolve(point, y=5) == Point(3, 5)
+    assert "__slots__" in vars(Point)
+    try:
+        Point(-1)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("the validator accepted -1")
+
+    @attrs.frozen
+    class Frozen:
+        value: int
+
+    try:
+        Frozen(1).value = 2
+    except attrs.exceptions.FrozenInstanceError:
+        pass
+    else:
+        raise AssertionError("a frozen instance was changed")
+
+
+def click_command():
+    import click
+    from click.testing import CliRunner
+
+    @click.command()
+    @click.option("--count", type=click.IntRange(1, 5), default=1, show_default=True)
+    @click.option("--shout/--quiet", default=False)
+    @click.argument("name")
+    def hello(count, shout, name):
+        """Greet NAME."""
+        for _ in range(count):
+            click.echo(f"Hello {name}!".upper() if shout else f"Hello {name}!")
+
+    runner = CliRunner()
+    result = runner.invoke(hello, ["--count", "2", "--shout", "Ada"])
+    assert result.exit_code == 0 and result.output == "HELLO ADA!\nHELLO ADA!\n", result.output
+    refused = runner.invoke(hello, ["--count", "9", "Ada"])
+    assert refused.exit_code == 2 and "is not in the range 1<=x<=5" in refused.output, refused.output
+    assert "Greet NAME." in runner.invoke(hello, ["--help"]).output
+
+
+def markdown_render():
+    import markdown
+
+    source = "# Title\n\n* one\n* two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\ncode <x>\n```\n\n*emphasis* and `code`"
+    html = markdown.markdown(source, extensions=["tables", "fenced_code"])
+    assert "<h1>Title</h1>" in html and "<ul>\n<li>one</li>\n<li>two</li>\n</ul>" in html, html
+    assert "<th>a</th>" in html and "<td>2</td>" in html, html
+    assert "<pre><code>code &lt;x&gt;\n</code></pre>" in html, html
+    assert "<em>emphasis</em> and <code>code</code>" in html, html
+
+
 CHECKS = {
     "django-template": django_template,
     "django-sqlite": django_sqlite,
     "bottle-route": bottle_route,
     "numpy-array": numpy_array,
+    "attrs-class": attrs_class,
+    "click-command": click_command,
+    "markdown-render": markdown_render,
 }
 
 

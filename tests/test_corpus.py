@@ -33,6 +33,11 @@ class ContractTests(unittest.TestCase):
                         self.assertTrue(url.startswith(f"https://docs.python.org/{minor}/reference/"), url)
                         self.assertIn("#", url)
 
+    def test_every_case_has_its_own_id(self):
+        # The id is the row's anchor on the page.
+        ids = [probe.id for probe in corpus.PROBES]
+        self.assertEqual(len(ids), len(set(ids)))
+
     def test_the_classification_names_only_existing_cases(self):
         self.assertEqual(set(corpus.CONTRACTS) - {probe.id for probe in corpus.PROBES}, set())
 

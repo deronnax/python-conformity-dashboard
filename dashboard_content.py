@@ -122,7 +122,10 @@ COPY = {
         "django-template": "Render a template with autoescaping",
         "django-sqlite": "Aggregate rows after a rolled-back SQLite transaction",
         "bottle-route": "Route a WSGI request to a JSON handler",
-        "numpy-array": "Slice arrays and solve a linear system"
+        "numpy-array": "Slice arrays and solve a linear system",
+        "attrs-class": "Validate, convert and freeze attrs classes",
+        "click-command": "Parse options and report errors of a Click command",
+        "markdown-render": "Render Markdown with the tables and fenced code extensions"
     },
     "commonTab": "Shared cases",
     "upstreamTab": "CPython tests",
@@ -150,7 +153,7 @@ COPY = {
     "allModules": "All modules",
     "descriptions": {
         "common": "Each interpreter runs the same calls. Values and exceptions are compared with the CPython reference.",
-        "applications": "Small scenarios with pinned releases of Django, Bottle and NumPy, run on each interpreter from isolated wheel directories.",
+        "applications": "Small scenarios with pinned releases of Django, Bottle, NumPy, attrs, Click and Markdown, run on each interpreter from isolated wheel directories.",
         "upstream": "Selected test methods from the CPython source tree, run on CPython, PyPy, GraalPy and RustPython."
     },
     "statuses": {
