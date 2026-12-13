@@ -692,13 +692,12 @@ PROBES = (
               connection.execute('create table t (v integer)')
               connection.executemany('insert into t values (?)', [(4,), (5,)])
           """),
-    Probe("sqlite-text-factory", "sqlite3.Connection.text_factory", "Return TEXT columns as bytes with a text factory",
+    Probe("sqlite-text-factory", "sqlite3.connect", "Return TEXT columns as bytes with a text factory",
           'connection.execute("select \'abc\'").fetchone()',
           "tuple: (b'abc',)", None,
           setup="""
-              connection = module.connect(':memory:')
+              connection = api(':memory:')
               connection.text_factory = bytes
-              api = connection.execute
           """),
     Probe("ssl-cert-time", "ssl.cert_time_to_seconds", "Convert a certificate time to seconds",
           "api('Jan  5 09:34:43 2018 GMT')",
