@@ -1390,7 +1390,6 @@ UPSTREAM = {
         "test.test_dict.DictTest.test_invalid_keyword_arguments",
         "test.test_dict.DictTest.test_errors_in_view_containment_check",
         "test.test_dict.DictTest.test_instance_dict_getattr_str_subclass",
-        "test.test_memoryview.BytesMemoryviewTest.test_getitem",
         "test.test_memoryview.ArrayMemoryviewTest.test_release",
         "test.test_memoryview.BytesMemorySliceTest.test_issue22668",
         "test.test_enumerate.SubclassTestCase.test_kwargs",
@@ -1678,21 +1677,10 @@ UPSTREAM = {
         "test.test_memoryio.PyStringIOTest.test_newlines_property",
         "test.test_memoryio.PyStringIOTest.test_lone_surrogates",
     ),
-    "marshal": (
-        "test.test_marshal.IntTestCase.test_ints",
-        "test.test_marshal.ExceptionTestCase.test_exceptions",
-        "test.test_marshal.BufferTestCase.test_memoryview",
-        "test.test_marshal.BugsTestCase.test_large_marshal",
-        "test.test_marshal.InstancingTestCase.testFloat",
-        "test.test_marshal.InstancingTestCase.testDict",
-    ),
     "queue": (
         "test.test_queue.PyQueueTest.test_queue_task_done",
-        "test.test_queue.CQueueTest.test_basic",
         "test.test_queue.PyLifoQueueTest.test_nowait",
         "test.test_queue.PyPriorityQueueTest.test_queue_task_done",
-        "test.test_queue.CPriorityQueueTest.test_basic",
-        "test.test_queue.PySimpleQueueTest.test_order",
     ),
     "time": (
         "test.test_time.TimeTestCase.test_data_attributes",
@@ -1713,8 +1701,6 @@ UPSTREAM = {
         "test.test_timeit.TestTimeit.test_timer_empty_stmt",
         "test.test_timeit.TestTimeit.test_timeit_function_zero_iters",
         "test.test_timeit.TestTimeit.test_repeat_callable_setup",
-        "test.test_timeit.TestTimeit.test_main_seconds",
-        "test.test_timeit.TestTimeit.test_main_fixed_reps",
     ),
     "weakref": (
         "test.test_weakset.TestWeakSet.test_methods",

@@ -2,7 +2,8 @@
 
     python select_upstream.py candidates test_typing.py test_json/test_decode.py
         Lists the test methods that every measured version defines under the same class and
-        name, leaving out those whose source uses CPython internals or the test machine.
+        name, leaving out those whose source, or a helper method they call, uses CPython
+        internals or the test machine.
     python select_upstream.py check [TEST_ID ...]
         Runs each test, by default every selected one, on the CPython of each version, and
         checks that its source link points to a line. Exits with 1 when one does not pass.
@@ -33,9 +34,14 @@ INTERNALS = re.compile(
     r"cpython_only|_testcapi|_testinternalcapi|_testmultiphase|getrefcount|check_impl_detail|impl_detail|gc\.|"
     r"sys\._|assert_python|script_helper|subprocess|bigmem|requires_resource|bigaddrspace|__sizeof__|"
     r"getsizeof|tracemalloc|_PyLong|refleak|threading_helper|import_helper|skip_if_sanitizer|dis\.|\.co_|"
-    r"_opcode|recursion|time\.sleep|requires_debug|Py_DEBUG|is_wasi|is_emscripten|warnings_helper|@support\.|"
+    r"_opcode|_recursion|recursion_|recursionlimit|time\.sleep|requires_debug|Py_DEBUG|is_wasi|is_emscripten|"
+    r"warnings_helper|@support\.|"
     r"@unittest\.skip|expectedFailure|_pylong|sys\.int_info|sys\.float_info|captured_stderr|captured_stdout|"
     r"socket|os\.fork|locale")
+# A module that applies one of these at import fails to load without CPython's test modules.
+BREAKS_IMPORT = re.compile(r"requires_debug_ranges")
+# A call to a helper method of the same class, such as self.check_item(...).
+HELPER_CALL = re.compile(r"self\.(\w+)\(")
 
 
 def sources():
@@ -77,6 +83,7 @@ def methods(path):
                 pending.extend(base.id for base in classes[current].bases if isinstance(base, ast.Name))
         return found
 
+    breaks_import = bool(BREAKS_IMPORT.search(ast.unparse(tree)))
     found = {}
     for name in classes:
         chain = lineage(name)
@@ -84,10 +91,23 @@ def methods(path):
         if not any("TestCase" in ast.unparse(base) for node in chain for base in node.bases):
             continue
         internal = any(INTERNALS.search(ast.unparse(item)) for node in chain for item in node.decorator_list)
+        # The nearest definition of each method wins, as in the class itself.
+        defined = {}
         for node in reversed(chain):
             for item in node.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"):
-                    found[f"{name}.{item.name}"] = not internal and not INTERNALS.search(ast.unparse(item))
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    defined[item.name] = ast.unparse(item)
+
+        def uses_internals(source, seen=()):
+            """Whether the source, or a helper method it calls, uses CPython internals."""
+            if INTERNALS.search(source):
+                return True
+            return any(helper in defined and helper not in seen and uses_internals(defined[helper], seen + (helper,))
+                       for helper in HELPER_CALL.findall(source))
+
+        for method, source in defined.items():
+            if method.startswith("test"):
+                found[f"{name}.{method}"] = not (breaks_import or internal or uses_internals(source))
     return found
 
 
