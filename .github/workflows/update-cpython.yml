@@ -1,0 +1,60 @@
+name: Update CPython
+
+# Every night, moves the CPython references that no other interpreter is measured
+# against to their newest release. The new release is committed to main only when it
+# passes the unit tests, the shared cases and the selected CPython tests.
+on:
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write # push the commit
+  actions: write # start the measurement
+
+concurrency: update-cpython
+
+defaults:
+  run:
+    shell: bash # -e and -o pipefail
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # The token is given to the last step only, not to the steps that run the new CPython.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Look for newer releases
+        id: update
+        run: |
+          versions=$(python3 -B update_cpython.py)
+          echo "versions=${versions//$'\n'/ }" >> "$GITHUB_OUTPUT"
+      - name: Check the new releases
+        if: steps.update.outputs.versions != ''
+        env:
+          VERSIONS: ${{ steps.update.outputs.versions }}
+        run: |
+          for version in $VERSIONS; do
+            rm -rf runtimes
+            python3 -B fetch.py $version cpython
+            python=runtimes/cpython/bin/python$version
+            $python -B -m unittest discover -s tests
+            $python -B measure.py --reference $version | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+      # A push made with this token starts no workflow, so the measurement is started here.
+      - name: Commit and measure
+        if: steps.update.outputs.versions != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSIONS: ${{ steps.update.outputs.versions }}
+        run: |
+          releases=$(python3 -B -c 'import sys; from references import REFERENCES; print(", ".join(REFERENCES[v].cpython for v in sys.argv[1:]))' $VERSIONS)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Measure CPython $releases" references.py README.md
+          git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:main
+          gh workflow run conformity.yml --ref main
