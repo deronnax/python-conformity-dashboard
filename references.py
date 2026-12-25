@@ -21,16 +21,20 @@ class Archive:
     sha256: str
 
 
-STANDALONE = "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/"
-FREETHREADED = Archive(STANDALONE + "cpython-3.14.9%2B20261021-x86_64-unknown-linux-gnu-freethreaded-install_only.tar.gz",
-                       "298aff66cb6e46777dae42441e3bf559c708fbf5e001afc4d3e93b0d245c021d")
 # RustPython is built from source, once per measurement, with the bundled standard library.
 RUSTPYTHON_SOURCE = Archive("https://github.com/RustPython/RustPython/archive/refs/tags/0.6.0.tar.gz",
                             "bf290cf7a70f813758819d895868b2b49b9edea1f10de3524df2cae1f2d58a4d")
 
 
-def cpython_build(release, sha256):
-    return Archive(STANDALONE + f"cpython-{release}%2B20261021-x86_64-unknown-linux-gnu-install_only.tar.gz", sha256)
+# update_cpython.py rewrites the calls to cpython_build and Reference that name a CPython release.
+def cpython_build(release, date, sha256, flavor=""):
+    """A Linux x86-64 build of python-build-standalone, published on that date."""
+    return Archive(f"https://github.com/astral-sh/python-build-standalone/releases/download/{date}/"
+                   f"cpython-{release}%2B{date}-x86_64-unknown-linux-gnu-{flavor}install_only.tar.gz", sha256)
+
+
+FREETHREADED = cpython_build("3.14.11", "20261215", "791b4de41848a45550bc4d1456e94070d45294be64ac956bd79835ea81d009e9",
+                             "freethreaded-")
 
 
 @dataclass(frozen=True)
@@ -84,7 +88,7 @@ REFERENCES = {
     # scenario reports it as another ABI. Oracle's GraalPy wheels for this ABI stop
     # at NumPy 1.26.4.
     "3.11": Reference("3.11.17", "bfb74ad39efae27cda510f134ab408e00f9992c56851cfc0b1cdb5646da11599", {
-        "cpython": cpython_build("3.11.17", "7cc8d9dce9ea23c31267e7f244005c8979da04794b7737a3a30e62b03abeb120"),
+        "cpython": cpython_build("3.11.17", "20261021", "7cc8d9dce9ea23c31267e7f244005c8979da04794b7737a3a30e62b03abeb120"),
         # PyPy 8.0.1 is the last release that implements Python 3.11.
         "pypy": Archive("https://downloads.python.org/pypy/pypy3.11-v8.0.1-linux64.tar.gz",
                         "706965bcf372752ba69dafd59d860e51bc2fadbb0f8a47cec3426125d7058ceb"),
@@ -108,7 +112,7 @@ REFERENCES = {
     # PyPI has no NumPy 2.4.4 wheel for PyPy 3.12, and Oracle's GraalPy wheels for
     # this ABI stop at NumPy 2.2.4.
     "3.12": Reference("3.12.15", "c2c4321961fab0fb999d66e0cecf521c2ab3994c7992873ea99e306c1094fd5a", {
-        "cpython": cpython_build("3.12.15", "5ff9f0602ce964a529ed1e8555d3abab6341926d724402ba9a15e9e877191124"),
+        "cpython": cpython_build("3.12.15", "20261021", "5ff9f0602ce964a529ed1e8555d3abab6341926d724402ba9a15e9e877191124"),
         "pypy": Archive("https://downloads.python.org/pypy/pypy3.12-v8.1.1-linux64.tar.gz",
                         "19c877d8afcdf15bd7a05cb757ed7a8ad78a2f974cbbef942c3fc7b1c8586b99"),
         "graalpy": Archive("https://github.com/oracle/graalpython/releases/download/graal-25.2.4/"
@@ -127,7 +131,7 @@ REFERENCES = {
     # PyPy has no release for Python 3.13. Oracle's GraalPy wheels of NumPy 2.4.4 are
     # built for GraalPy 25.3, not for GraalPy 25.6.
     "3.13": Reference("3.13.17", "6020bd10aff3bf4821be16f088ebb1591beb7b811dcd8fab1da8f7c22a7b27e7", {
-        "cpython": cpython_build("3.13.17", "cbda6f7767884fc456860b11fd184391a9320cae00a86c0f49a1c7ac6e236f7a"),
+        "cpython": cpython_build("3.13.17", "20261021", "cbda6f7767884fc456860b11fd184391a9320cae00a86c0f49a1c7ac6e236f7a"),
         "graalpy": Archive("https://github.com/oracle/graalpython/releases/download/graal-25.6.5/"
                            "graalpy3.13-community-25.6.5-linux-amd64.tar.gz",
                            "9c9d68730d4e6de5f5e96acddab6f0625b6534026a128ee72a1d5cfe59621520"),
@@ -140,8 +144,8 @@ REFERENCES = {
         "freethreaded": FREETHREADED_NUMPY,
     }, notes=("noPypy313",)),
     # Neither PyPy nor GraalPy has a release for Python 3.14.
-    "3.14": Reference("3.14.9", "e02d9ac21cebda6e46435369744a92c65cc7cd8669697694122cf97ffacd1e53", {
-        "cpython": cpython_build("3.14.9", "dfa4c5a40c47f338f41658017be550c72247c391e6bfb1fa4da03ebc8451abdf"),
+    "3.14": Reference("3.14.11", "700b6544c39dab58dcde2d9358e77a3408995aa1bf9fa6eb51105432fe4e6335", {
+        "cpython": cpython_build("3.14.11", "20261215", "a4077fcbc4043af06bde0e6739bacc660dcbacb52d39d0f69287031f6113d018"),
     }, {
         "cpython": Wheel(
             PYPI + "98/7c/21252050676612625449b4807d6b695b9ce8a7c9e1c197ee6216c8a65c7c/"
