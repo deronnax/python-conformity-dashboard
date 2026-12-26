@@ -443,17 +443,24 @@ PROBES = (
               api(items)
               del items
           """),
+    # No documentation promises that the finalizer has run when gc.collect() returns: GraalPy runs
+    # it a moment later, one time in two. The case collects again until it has, for a few seconds.
     Probe("gc-finalize", "weakref.finalize", "Run a finalizer once a collection frees the object",
           "calls", "list: ['done']", None,
           setup="""
               import gc
+              import time
               class Item:
                   pass
               calls = []
               item = Item()
               api(item, calls.append, 'done')
               del item
-              gc.collect()
+              for _ in range(100):
+                  gc.collect()
+                  if calls:
+                      break
+                  time.sleep(0.01)
           """),
     Probe("int-identity", "builtins.int", "Give equal large integers built separately distinct identities",
           "api('1000') is api('1000')", "bool: False", None),
