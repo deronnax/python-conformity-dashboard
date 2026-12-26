@@ -59,6 +59,10 @@ On `main`, a successful measurement is then published to GitHub Pages by the `pu
 
 PyPy and GraalPy ship the standard library of a given CPython release, so a version they are measured on changes its reference by hand. A version measured on CPython alone, apart from RustPython, follows CPython's releases by itself: every night, the **Update CPython** workflow runs [update_cpython.py](update_cpython.py), which looks for a newer release in python-build-standalone and rewrites `references.py` and this file. The free-threaded build of the same release moves with it. The workflow then runs the unit tests, the shared cases and the selected CPython tests on the new CPython. If they all pass, it commits to `main` and starts a measurement, which publishes the result. If one fails, nothing is committed and the workflow fails until the selection is fixed. When PyPy or GraalPy joins a version in `references.py`, that version stops following CPython's releases.
 
+## Watching releases
+
+Every night, the **Watch releases** workflow runs [watch_releases.py](watch_releases.py), which opens an issue for each PyPy, GraalPy or RustPython release newer than the one measured, or that brings the interpreter to another Python version. The issue says when the CPython reference has to move too: PyPy is measured against the exact CPython release that it implements. Development builds and release candidates are left out, and so are GraalPy releases without a community build that names its Python version. Each release gets one issue: closing it ignores that release. `python3 watch_releases.py` prints the releases without opening anything.
+
 ## Selecting CPython tests
 
 The selected methods are listed in `UPSTREAM` in [corpus.py](corpus.py). [select_upstream.py](select_upstream.py) applies the selection rules; run it with the newest Python, which parses the sources of every version:
