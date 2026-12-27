@@ -91,12 +91,14 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(error["traceback"].splitlines()[-1].startswith("ValueError: ('broken'"), error)
         self.assertTrue(failure["traceback"].splitlines()[-1].startswith("AssertionError: ('wrong'"), failure)
 
-    def test_an_exception_that_can_be_pickled_is_sent_as_it_is(self):
-        result, error = self.runner.PortableResult(), raised(ValueError("plain"))
-        result.addError(Sample(), error)
-        self.assertEqual(result.events, [("addError", error)])
+    def test_the_main_process_never_rebuilds_the_exception(self):
+        result = self.runner.PortableResult()
+        result.addError(Sample(), raised(ValueError("plain")))
+        (_, (kind, value, traceback)), = result.events
+        self.assertEqual((kind, type(value), traceback), (self.runner.ReportedError, self.runner.ReportedError, None))
+        self.assertEqual(self.replay(result.events)[0]["traceback"].splitlines()[-1], "ValueError: plain")
 
-    def test_a_subtest_that_cannot_be_pickled_is_reported_on_its_test(self):
+    def test_a_failing_subtest_is_reported_on_its_test(self):
         result = self.runner.PortableResult()
         subtest = types.SimpleNamespace(description="value=1", value=lambda: None)
         result.addSubTest(Sample(), subtest, raised(AssertionError("wrong")))
