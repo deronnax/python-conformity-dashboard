@@ -47,7 +47,58 @@ RUNNER = '''import json
 import os
 import unittest
 
-from django.test.runner import DiscoverRunner
+from django.test.runner import DiscoverRunner, ParallelTestSuite, RemoteTestResult, RemoteTestRunner
+
+
+class ReportedError(Exception):
+    """Stands for an exception that cannot be pickled. Its text is the original traceback."""
+
+
+class ReportedFailure(ReportedError, AssertionError):
+    """The same, for a failed assertion."""
+
+
+class PortableResult(RemoteTestResult):
+    """Send every error to the main process. Django's own result raises when an exception cannot
+    be pickled, which stops the whole suite for one failing test."""
+
+    def portable(self, test, err):
+        try:
+            self._confirm_picklable(err)
+        except Exception:
+            text = unittest.TestResult._exc_info_to_string(self, err, test)
+            failed = issubclass(err[0], getattr(test, "failureException", AssertionError))
+            stand_in = ReportedFailure if failed else ReportedError
+            return stand_in, stand_in(text), None
+        return err
+
+    def addError(self, test, err):
+        super().addError(test, self.portable(test, err))
+
+    def addFailure(self, test, err):
+        super().addFailure(test, self.portable(test, err))
+
+    def addExpectedFailure(self, test, err):
+        super().addExpectedFailure(test, self.portable(test, err))
+
+    def addSubTest(self, test, subtest, err):
+        if err is not None:
+            err = self.portable(test, err)
+            try:
+                self._confirm_picklable(subtest)
+            except Exception:
+                # The main process only needs to know which test failed, and how.
+                failed = issubclass(err[0], test.failureException)
+                return (self.addFailure if failed else self.addError)(test, err)
+        super().addSubTest(test, subtest, err)
+
+
+class PortableRunner(RemoteTestRunner):
+    resultclass = PortableResult
+
+
+class PortableSuite(ParallelTestSuite):
+    runner_class = PortableRunner
 
 
 class RecordingResult(unittest.TextTestResult):
@@ -63,6 +114,11 @@ class RecordingResult(unittest.TextTestResult):
             lines = self._exc_info_to_string(err, test).strip().splitlines()
             entry["traceback"] = "\\n".join(lines[-15:])
         self.record.write(json.dumps(entry) + "\\n")
+
+    def _exc_info_to_string(self, err, test):
+        if isinstance(err[1], ReportedError):
+            return str(err[1])
+        return super()._exc_info_to_string(err, test)
 
     def addSuccess(self, test):
         super().addSuccess(test)
@@ -96,6 +152,8 @@ class RecordingResult(unittest.TextTestResult):
 
 
 class RecordingRunner(DiscoverRunner):
+    parallel_test_suite = PortableSuite
+
     def get_resultclass(self):
         return RecordingResult
 '''
