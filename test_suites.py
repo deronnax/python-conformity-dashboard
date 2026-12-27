@@ -47,7 +47,50 @@ RUNNER = '''import json
 import os
 import unittest
 
-from django.test.runner import DiscoverRunner
+from django.test.runner import DiscoverRunner, ParallelTestSuite, RemoteTestResult, RemoteTestRunner
+
+
+class ReportedError(Exception):
+    """Stands for the exception of a test in the main process. Its text is the original traceback."""
+
+
+class ReportedFailure(ReportedError, AssertionError):
+    """The same, for a failed assertion."""
+
+
+class PortableResult(RemoteTestResult):
+    """Send the text of each traceback to the main process instead of the exception. Django's own
+    result stops the whole suite when an exception cannot be pickled, and GraalPy crashes when it
+    prints a DjangoUnicodeDecodeError that the main process rebuilt."""
+
+    def portable(self, test, err):
+        text = unittest.TestResult._exc_info_to_string(self, err, test)
+        failed = issubclass(err[0], getattr(test, "failureException", AssertionError))
+        stand_in = ReportedFailure if failed else ReportedError
+        return stand_in, stand_in(text), None
+
+    def addError(self, test, err):
+        super().addError(test, self.portable(test, err))
+
+    def addFailure(self, test, err):
+        super().addFailure(test, self.portable(test, err))
+
+    def addExpectedFailure(self, test, err):
+        super().addExpectedFailure(test, self.portable(test, err))
+
+    def addSubTest(self, test, subtest, err):
+        # The outcome is recorded for the whole test, and a subtest cannot always be pickled.
+        if err is not None:
+            failed = issubclass(err[0], test.failureException)
+            (self.addFailure if failed else self.addError)(test, err)
+
+
+class PortableRunner(RemoteTestRunner):
+    resultclass = PortableResult
+
+
+class PortableSuite(ParallelTestSuite):
+    runner_class = PortableRunner
 
 
 class RecordingResult(unittest.TextTestResult):
@@ -63,6 +106,11 @@ class RecordingResult(unittest.TextTestResult):
             lines = self._exc_info_to_string(err, test).strip().splitlines()
             entry["traceback"] = "\\n".join(lines[-15:])
         self.record.write(json.dumps(entry) + "\\n")
+
+    def _exc_info_to_string(self, err, test):
+        if isinstance(err[1], ReportedError):
+            return str(err[1])
+        return super()._exc_info_to_string(err, test)
 
     def addSuccess(self, test):
         super().addSuccess(test)
@@ -96,6 +144,8 @@ class RecordingResult(unittest.TextTestResult):
 
 
 class RecordingRunner(DiscoverRunner):
+    parallel_test_suite = PortableSuite
+
     def get_resultclass(self):
         return RecordingResult
 '''
@@ -173,7 +223,7 @@ def final_status(status, tests, output):
         return "blocked"
     if not FINISHED.search(output):
         # The runner stopped on an exception, as Django's parallel runner does when a
-        # worker cannot send a result back.
+        # worker raises outside a test.
         return "aborted"
     return status
 
