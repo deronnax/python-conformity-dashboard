@@ -12,6 +12,7 @@ CPython and fail on the interpreter, grouped by Django app and error message.
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -323,7 +324,9 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT, stall=STALL)
 
     def interrupt(signum, frame):
         interrupted.append(round(time.monotonic() - started))
-        os.killpg(process.pid, signal.SIGKILL)
+        # The suite may have just ended by itself or been stopped.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
 
     previous = signal.signal(signal.SIGTERM, interrupt)
     finished, low_memory, stalled = threading.Event(), [], []
@@ -333,12 +336,20 @@ def run(runtime, executable, directory, labels=(), timeout=TIMEOUT, stall=STALL)
     for watcher in watchers:
         watcher.start()
     try:
-        output, _ = process.communicate(timeout=timeout)
-        status = "crash" if process.returncode < 0 else "completed"
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        output, _ = process.communicate()
-        status = "timeout"
+        # Python runs the SIGTERM handler in this thread, which a signal received by another
+        # thread, or just before the wait, does not wake: a single long wait could delay the
+        # handler until the timeout. communicate() keeps the output it read before a timeout.
+        output = None
+        while output is None:
+            left = started + timeout - time.monotonic()
+            try:
+                output, _ = process.communicate(timeout=max(0, min(1, left)))
+                status = "crash" if process.returncode < 0 else "completed"
+            except subprocess.TimeoutExpired:
+                if left <= 0:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    output, _ = process.communicate()
+                    status = "timeout"
     finally:
         signal.signal(signal.SIGTERM, previous)
         finished.set()
