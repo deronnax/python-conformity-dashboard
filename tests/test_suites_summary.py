@@ -56,6 +56,7 @@ class OutcomeTests(unittest.TestCase):
     def test_a_sigterm_keeps_the_outcomes_recorded_so_far(self):
         import signal
         import sys
+        import threading
         from unittest import mock
 
         def prepare(directory):
@@ -67,19 +68,54 @@ class OutcomeTests(unittest.TestCase):
                 "with open(os.environ['CONFORMITY_RESULTS'], 'a') as record:\n"
                 "    record.write(json.dumps({'id': 'a.T.one', 'status': 'passed'}) + '\\n')\n"
                 "print('first test done', flush=True)\n"
+                "time.sleep(0.5)  # the script is waiting again: the output above woke it up\n"
                 "os.kill(os.getppid(), signal.SIGTERM)\n"
                 "time.sleep(60)\n", encoding="utf-8")
             return directory / "django"
 
+        # The system may deliver the signal to any thread. Python runs the handler in the main
+        # one, which a signal received elsewhere does not wake: this forces that case.
+        done = threading.Event()
+        other = threading.Thread(target=done.wait)
+        other.start()
+        self.addCleanup(other.join)
+        self.addCleanup(done.set)
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+        self.addCleanup(signal.pthread_sigmask, signal.SIG_SETMASK, mask)
         handler = signal.getsignal(signal.SIGTERM)
         with TemporaryDirectory() as directory, mock.patch.object(test_suites, "prepare_source", prepare):
-            raw = test_suites.run("pypy", sys.executable, Path(directory), timeout=50)
+            raw = test_suites.run("pypy", sys.executable, Path(directory), timeout=20)
         self.assertEqual(raw["status"], "interrupted")
         self.assertEqual(raw["tests"], {"a.T.one": "passed"})
         self.assertIn("first test done", raw["detail"])
         self.assertIn("received SIGTERM after 0 min", raw["detail"])
-        self.assertLess(raw["duration"], 30)
+        self.assertLess(raw["duration"], 10)
         self.assertIs(signal.getsignal(signal.SIGTERM), handler)
+
+    def test_a_timeout_stops_the_suite_and_keeps_all_its_output(self):
+        import sys
+        from unittest import mock
+
+        def prepare(directory):
+            tests = directory / "django" / "tests"
+            tests.mkdir(parents=True)
+            # The second line comes after the script has waited more than once.
+            (tests / "conformity_launcher.py").write_text(
+                "import json, os, time\n"
+                "with open(os.environ['CONFORMITY_RESULTS'], 'a') as record:\n"
+                "    record.write(json.dumps({'id': 'a.T.one', 'status': 'passed'}) + '\\n')\n"
+                "print('first line', flush=True)\n"
+                "time.sleep(1.5)\n"
+                "print('second line', flush=True)\n"
+                "time.sleep(60)\n", encoding="utf-8")
+            return directory / "django"
+
+        with TemporaryDirectory() as directory, mock.patch.object(test_suites, "prepare_source", prepare):
+            raw = test_suites.run("pypy", sys.executable, Path(directory), timeout=4)
+        self.assertEqual(raw["status"], "timeout")
+        self.assertLess(raw["duration"], 30)
+        self.assertEqual(raw["tests"], {"a.T.one": "passed"})
+        self.assertEqual(raw["detail"].splitlines()[:2], ["first line", "second line"])
 
     def test_a_machine_low_on_memory_stops_the_suite_and_keeps_its_outcomes(self):
         import sys
